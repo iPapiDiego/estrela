@@ -37,6 +37,7 @@ from claude_panel.core import (
     chat_providers,
     history,
     last_session,
+    model_catalog,
     prefs,
     providers,
     skills,
@@ -157,7 +158,8 @@ class MainWindow(QWidget):
         self._login_section: LoginSection | None = None  # where there is no packaged app: Linux, macOS from the repo
         # One provider at a time (core/providers.py). The window never holds its key: the CLI asks the keychain for
         # it through the key helper. It only knows, from a thread, whether the key is there (`_key_state`).
-        self._provider = providers.get(self.prefs.get("provider"))
+        # with the last list of models seen: before the preferences are read, so a model only listed there is kept
+        self._provider = model_catalog.load(providers.get(self.prefs.get("provider")))
         self._key_state: bool | None = None  # None: not asked yet (the keychain answers from a thread)
         self._known_keys: dict[str, bool] = {}  # provider id -> its key is in the keychain (as last answered)
         self._key_problem = ""  # why the keychain could not be read
@@ -312,6 +314,8 @@ class MainWindow(QWidget):
         self.composer.stop_requested.connect(self.stop)
         self.composer.capture_requested.connect(self.start_capture)
         self.composer.model_changed.connect(self.change_model)
+        self.composer.models_refreshed.connect(self._on_models_refreshed)
+        self.composer.model_retired.connect(self._on_model_retired)
         self.composer.vision_changed.connect(self._on_vision_changed)
         self.composer.image_blocked.connect(self.show_error)
         self._on_vision_changed(*self.composer.vision_state())
@@ -400,7 +404,7 @@ class MainWindow(QWidget):
         go and makes the other. Nothing is logged out of Claude and no key is deleted (the bridge never calls
         `claude auth logout`).
         """
-        provider = providers.get(provider_id)
+        provider = model_catalog.load(providers.get(provider_id))
         previous_engine = self._provider.engine
         other_engine = provider.engine != previous_engine
         previous_chat = self._current_chat_id()
@@ -835,6 +839,9 @@ class MainWindow(QWidget):
         connect(b.session_changed, self._on_session_changed)
         connect(b.context_attached, self._on_context)
         b.memory_learned.connect(self._on_learned)  # also of a bridge that was let go: what it read is kept
+        # a list is of its provider (the signal says which one), whatever the chat or the bridge; to the method itself,
+        # so Qt drops one still queued if the window is gone
+        b.models_changed.connect(self._on_models_changed, Qt.QueuedConnection)
         # The signals come from the asyncio thread: queued, so the window is touched from its own.
         b.capture_privacy.connect(self.capture_cover.handle, Qt.QueuedConnection)
         self.capture_cover.hidden.connect(b.panel_hidden)
@@ -865,6 +872,7 @@ class MainWindow(QWidget):
             old.session_changed,
             old.context_attached,
             old.capture_privacy,
+            old.models_changed,
         ):
             signal.disconnect()
         self.capture_cover.hidden.disconnect(old.panel_hidden)
@@ -1114,9 +1122,29 @@ class MainWindow(QWidget):
         if not self.chat.is_empty:
             self.chat.add_note(f"Modelo: {self.composer.model.currentText()}", "check")
 
+    def _on_models_changed(self, provider_id: str, infos: list) -> None:
+        """A newer list of models from the bridge; a late one of a provider that was left is dropped."""
+        if provider_id == self._provider.id:
+            self.composer.refresh_models(model_catalog.merge(providers.get(provider_id), infos))
+
+    def _on_models_refreshed(self, provider: providers.Provider) -> None:
+        """The selector shows a newer list: the window and the bridge go by it (images, efforts)."""
+        self._provider = provider
+        if self._bridge is not None:
+            self._bridge.update_provider(provider)
+
+    def _on_model_retired(self, label: str, model: str) -> None:
+        """The chosen model is no longer offered: the default one. The preference stays, in case it comes back."""
+        self._model = model
+        if self._bridge is not None:
+            self._bridge.set_model(model)
+        self.chat.add_note(
+            f"{self._provider.name} ya no ofrece {label}: uso {self.composer.model.currentText()}.", "check"
+        )
+
     def _on_model_failed(self, message: str) -> None:
         self.show_error(message)
-        self.composer.model.select_data(self.bridge.model, quiet=True)
+        self.composer.show_model(self.bridge.model)
 
     def change_effort(self, effort: str) -> None:
         self._effort = effort

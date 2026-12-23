@@ -84,7 +84,7 @@ def user_first_name() -> str:
 USER_NAME = user_first_name()
 
 # (label shown in the UI, value passed to the SDK)
-MODELS = [("Opus 5.5", "opus"), ("Sonnet 5.5", "sonnet"), ("Haiku 5.5", "haiku"), ("Fable 5.2", "fable")]
+MODELS = [("Opus 5.6", "opus"), ("Sonnet 5.6", "sonnet"), ("Haiku 5.5", "haiku"), ("Fable 5.2", "fable")]
 EFFORTS = [("Bajo", "low"), ("Medio", "medium"), ("Alto", "high"), ("Muy alto", "xhigh"), ("Máximo", "max")]
 DEFAULT_MODEL = "opus"
 DEFAULT_EFFORT = "medium"

@@ -110,6 +110,8 @@ class Provider:
     key_note: str = ""  # a warning next to the key field (what key to paste)
     terms_note: str = ""  # a limit of the plan the key may come from, for the dialog shown before using the provider
     engine: str = CLAUDE_ENGINE  # CLAUDE_ENGINE | CODEX_ENGINE: what runs the chat
+    # (model, the efforts it takes), only of the models whose list says so (core/model_catalog.py)
+    model_efforts: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def uses_key(self) -> bool:
@@ -127,11 +129,7 @@ class Provider:
 
     @property
     def default_effort(self) -> str:
-        values = [value for _, value in self.efforts]
-        for wanted in (config.DEFAULT_EFFORT, "high"):
-            if wanted in values:
-                return wanted
-        return values[0]
+        return _preferred_effort([value for _, value in self.efforts])
 
     @property
     def probe_model(self) -> str:
@@ -145,8 +143,15 @@ class Provider:
         """`model` if this provider has it; else its default."""
         return model if model in self.model_ids() else self.default_model
 
-    def valid_effort(self, effort: str | None) -> str:
-        return effort if effort in [value for _, value in self.efforts] else self.default_effort
+    def efforts_for(self, model: str | None) -> tuple[tuple[str, str], ...]:
+        """The efforts of the provider that `model` takes; all of them if nothing is known about it."""
+        taken = dict(self.model_efforts).get(model, ())
+        return tuple(pair for pair in self.efforts if pair[1] in taken) or self.efforts
+
+    def valid_effort(self, effort: str | None, model: str | None = None) -> str:
+        """`effort` if the provider (and `model`, if given) takes it; else the default one."""
+        values = [value for _, value in self.efforts_for(model)]
+        return effort if effort in values else _preferred_effort(values)
 
     def sees_images(self, model: str) -> bool:
         return model in self.vision_models
@@ -155,6 +160,13 @@ class Provider:
         images = self.sees_images(model)
         screen = images and self.engine == CLAUDE_ENGINE  # GPT has no tools of the panel yet: nothing looks for it
         return Capabilities(images=images, screen=screen, web_search=self.web_search, auto_mode=self.auto_mode)
+
+
+def _preferred_effort(values: list[str]) -> str:
+    for wanted in (config.DEFAULT_EFFORT, "high"):
+        if wanted in values:
+            return wanted
+    return values[0]
 
 
 def _third_party(**fields) -> Provider:
@@ -499,4 +511,5 @@ def choice_from_prefs(provider: Provider, prefs: dict) -> Choice:
     if provider.native_models:  # Claude: the first run with providers reads what the app saved before them
         model = model or prefs.get("model", prefs.get("modelo"))
         effort = effort or prefs.get("effort", prefs.get("esfuerzo"))
-    return Choice(provider.valid_model(model), provider.valid_effort(effort))
+    model = provider.valid_model(model)
+    return Choice(model, provider.valid_effort(effort, model))

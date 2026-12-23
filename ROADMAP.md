@@ -81,6 +81,17 @@ servidor.
 
 ---
 
+## Lista de modelos al día (2026-12-23, sin publicar)
+
+- [x] El selector muestra los modelos que ofrece cada proveedor (`core/model_catalog.py`): CLI de Claude, `model/list` de Codex y
+  el listado HTTP de DeepSeek, Kimi y MiniMax, con caché y la lista de fábrica de respaldo. Detalle en `docs/arquitectura.md`.
+- [ ] Por probar (solo con cuentas y keys reales): la forma de las respuestas de DeepSeek, Kimi y MiniMax y que pedirlas no cueste
+  saldo; los alias que da Claude por suscripción; el catálogo de GPT con una cuenta de ChatGPT; la app real en macOS y Fedora.
+- [ ] GPT: volver a pedir la lista al iniciar sesión con ChatGPT (hoy llega en la siguiente conexión).
+- [ ] GLM: no documenta un listado de modelos.
+
+---
+
 ## Fase 0 · macOS (prioridad alta)
 
 Un solo repo y una sola rama: lo de cada sistema va en `system/`, `scripts/` y `templates/`,

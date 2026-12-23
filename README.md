@@ -236,6 +236,25 @@ historial de cada chat es de su proveedor). Cambiar nunca cierra tu sesión de C
 | **GPT** (ChatGPT) | imágenes sí, el ojo todavía no | sí, sin tarjeta | no | Necesita [Codex](#gpt-con-codex). Usa tu cuenta de ChatGPT y muestra sus límites de Codex. |
 | **GPT** (API key) | imágenes sí, el ojo todavía no | sí, sin tarjeta | no | Necesita [Codex](#gpt-con-codex). Gasta de tu saldo de la API de OpenAI. |
 
+### Modelos al día
+
+El selector muestra los modelos que ofrece tu proveedor, sin esperar a una versión nueva de Estrela:
+
+| Proveedor | De dónde sale la lista | Qué hay que hacer para ver un modelo nuevo |
+|---|---|---|
+| **Claude** (suscripción y API key) | La da la CLI de Claude Code al conectar, con la versión que de verdad usa («Opus 5.6») | Tener Claude Code al día |
+| **GPT** (ChatGPT) | La da Codex al conectar, para tu cuenta | Nada; si acabas de iniciar sesión, se ve en la siguiente conexión |
+| **GPT** (API key) | El catálogo que trae Codex | Actualizar Codex |
+| **DeepSeek, Kimi, MiniMax** | Estrela se la pide al proveedor con tu key, como mucho una vez al día | Nada |
+| **GLM** | Fija: no documenta cómo pedirla | Actualizar Estrela |
+
+- Lo último que se vio queda guardado (sin la key): sin red se sigue mostrando, y si la respuesta llega rara no cambia nada.
+- En DeepSeek, Kimi y MiniMax los modelos nuevos se **suman** a los de serie.
+- Si el proveedor retira el modelo que tenías elegido, se usa el de por defecto y el chat lo dice. Tu elección no se borra: si
+  vuelve, se recupera la próxima vez que abras Estrela.
+- Un modelo nuevo del que el proveedor no dice si ve imágenes se trata como que **no** las ve (MiniMax nunca lo dice).
+- El selector no cambia con la lista abierta ni durante una respuesta.
+
 Sin imágenes se apagan adjuntar, pegar, capturar y el ojo (el botón queda tachado y el chat lo explica). Los permisos
 (Preguntar, Plan, Aceptar ediciones, Bypass) funcionan igual con todos (GPT tiene las diferencias de abajo); *Auto* solo existe con Claude. Antes de usar un
 proveedor la app te muestra lo que no puede hacer.

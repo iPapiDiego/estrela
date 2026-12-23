@@ -224,7 +224,7 @@ flowchart LR
 - **Sin key no arranca.** Antes de crear el cliente, `ClaudeBridge._require_key` (en un hilo: el llavero puede bloquear) pide la
   key al llavero; si no está o no se puede leer, `ProviderError` y el aviso en el chat: sin credencial la CLI usaría el login de
   Claude y lo mandaría al servidor del tercero. El proceso de la app **no la persiste**: la leen un instante el puente al
-  comprobarla, el repaso al comprobar la del chat y el flujo al probarla o guardarla; nunca va a un archivo, a `os.environ` ni a una
+  comprobarla, el repaso al comprobar la del chat, el hilo que pide la lista de modelos y el flujo al probarla o guardarla; nunca va a un archivo, a `os.environ` ni a una
   opción de la CLI.
 - **Cambiar de proveedor** (`ClaudeBridge.set_provider`; entre motores cambia el puente, ver [Motor Codex](#motor-codex-gpt)): se detiene la CLI del anterior (se libera su RAM), `session_id = None`
   (chat nuevo; su historial es de otro proveedor) y se conecta la nueva con el entorno nuevo. Nunca `claude auth logout` ni se
@@ -397,6 +397,43 @@ flowchart LR
   que sigue con `haiku` sin esfuerzo), su entorno y su helper de key. Un repaso pendiente de un chat de otro proveedor se envía a
   ese proveedor si su key sigue en el llavero; si no está, se descarta (nunca va al proveedor activo), y con el llavero bloqueado
   queda pendiente. Un chat pendiente sin anotación de proveedor se descarta.
+
+### Lista de modelos al día
+
+Las listas de `core/providers.py` son el respaldo de fábrica. Lo que de verdad se ofrece lo arma `core/model_catalog.py` (sin Qt
+ni SDK): convierte lo que dice cada uno en `ModelInfo(id, label, images, efforts)` y `merge` devuelve una **copia** del
+`Provider` de fábrica (`dataclasses.replace`; el original no se toca).
+
+| Quién | De dónde | Cómo se combina |
+|---|---|---|
+| Claude (suscripción y API key) | `ClaudeSDKClient.get_server_info()["models"]`: llega con la conexión que ya existe, sin petición ni proceso | Sustituye a la de fábrica |
+| GPT (los dos) | `model/list` del app-server, en una tarea aparte (puede tardar 5 s): ningún turno la espera | Sustituye a la de fábrica |
+| DeepSeek, Kimi, MiniMax | `GET` al listado de cada uno (`LIST_URLS`), en un hilo | Solo **añade**: los ids que usa la app pueden no salir en el listado |
+| GLM | No hay listado documentado | La de fábrica |
+
+- **Claude:** solo los alias (ni `default` ni ids `claude-…`). La etiqueta sale de `resolvedModel` («claude-opus-5-6» → «Opus 5.6»)
+  porque `displayName` cambia de una sesión a otra. A un tercero **no** se le pregunta: su CLI repite los modelos del entorno.
+- **Datos externos:** el id (hasta 80 caracteres de `[A-Za-z0-9._:-]`) llega al entorno y a los ajustes de la CLI, así que se
+  descarta todo lo demás; etiquetas de 40 como máximo, sin `<` `>` ni caracteres de control; 40 modelos como máximo. Una lista
+  vacía o rara devuelve la de fábrica.
+- **Qué no sale de fuera:** `small_model`, `probe_model`, `compact_window` y el modelo por defecto (este solo cambia si la lista
+  ya no lo tiene: pasa a ser el primero).
+- **Imágenes:** lo que diga el proveedor; si calla, lo de fábrica; un modelo nuevo y sin dato no las ve. Los alias de Claude, todos.
+- **Esfuerzos:** `Provider.model_efforts` guarda los de cada modelo y `efforts_for(model)` los cruza con los del proveedor (nunca
+  entra `ultra` ni `persistent`). Sin dato o sin coincidencias, los del proveedor. El compositor recuerda el que eligió el usuario
+  y muestra el más cercano al de por defecto si el modelo no lo admite. Con Claude, cambiar a un modelo que pide otro esfuerzo
+  reconecta (el esfuerzo solo va al arrancar).
+- **HTTP y la key:** la lee del llavero el hilo que pide la lista (`refresh`), la manda solo a la URL fija de su proveedor
+  (Bearer; MiniMax, `X-Api-Key`), sin seguir redirecciones y con el TLS de `key_check.opener()`. `fetch` no lanza ni anota
+  errores, así que ninguno puede repetirla. Respuesta de 1 MB como máximo. Se pide al conectar, si la guardada tiene más de 24 h y no
+  se pidió ya en las últimas 24 h de esta ejecución (un fallo también cuenta). Sin timers. El hilo es *daemon*: cerrar la app no
+  espera a un proveedor que no contesta.
+- **Caché:** `~/.cache/claude-panel/models.json`, escritura atómica, sin keys. Se relee solo si el archivo cambió. La ventana y
+  los puentes la cargan (`load`) **antes** de leer las preferencias: un modelo que solo está ahí no se pierde al arrancar.
+- **En marcha:** el puente emite `models_changed(id, infos)`; la ventana descarta la de un proveedor que ya se dejó, combina y
+  llama a `Composer.refresh_models`, que espera a que no haya lista abierta ni respuesta en curso. Al aplicarse, `update_provider`
+  pone al día al puente sin reiniciar nada. Si el modelo elegido ya no está, se usa el de por defecto, con una nota, **sin escribir
+  la preferencia**.
 
 ## Motor Codex (GPT)
 
@@ -1000,6 +1037,7 @@ que Claude Code puede verlos; el inicio de sesión es el mismo; y los conectores
 | Lo que el panel aprende del usuario | `~/.config/claude-panel/memory/memoria.json` (`config.MEMORY_DIR`): datos, contadores, chats ya repasados y pendientes |
 | Sesión del repaso de memoria (sin historial) | `~/.cache/claude-panel/memory-review/` |
 | SVG para QSS | `~/.cache/claude-panel/` |
+| Última lista de modelos de cada proveedor (sin keys) | `~/.cache/claude-panel/models.json` ([Lista de modelos al día](#lista-de-modelos-al-día)) |
 | Uso 5 h / semana (opcional) | `~/.cache/claude-uso.json`, lo escribe la statusline |
 | Log (`config.LOG_FILE`) | `$XDG_RUNTIME_DIR/claude-panel.log` (macOS: `~/Library/Logs/claude-panel.log`) |
 

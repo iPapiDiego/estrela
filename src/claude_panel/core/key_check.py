@@ -54,6 +54,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def opener() -> urllib.request.OpenerDirector:
+    """What a request with a key goes through: no redirect is followed and the CAs are those of `_tls_context`."""
+    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls_context()))
+
+
 def _request(provider: Provider, key: str, model: str) -> urllib.request.Request:
     headers = {"user-agent": f"claude-panel/{config.VERSION}"}
     if provider.engine == CODEX_ENGINE:  # OpenAI: listing the models answers 401 to a bad key and costs nothing
@@ -95,9 +100,9 @@ def check_key(provider: Provider, key: str, model: str | None = None, timeout: f
     model = model or provider.probe_model
     if not key:
         return KeyCheck(False, "La key está vacía.")
-    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls_context()))
+    send = opener()
     try:
-        with opener.open(_request(provider, key, model), timeout=timeout) as answer:
+        with send.open(_request(provider, key, model), timeout=timeout) as answer:
             return explain(provider, model, answer.status, "")
     except urllib.error.HTTPError as error:
         try:

@@ -99,6 +99,10 @@ queda lo que no se puede romper.
   los repasa `codex_review.py`, y lo común a los dos repasos está en `memory_prompt.py`.
 - **Proveedores** (`core/providers.py`, sin Qt ni SDK): Claude (suscripción o API key), DeepSeek, Kimi, GLM y MiniMax, con el
   mismo SDK y la misma CLI; solo cambian el entorno de la CLI y el `apiKeyHelper` (`keyhelper.py`). Las keys, en «Reglas».
+  Las listas de modelos de ahí son el respaldo: la que se ofrece la arma `core/model_catalog.py` (sin Qt ni SDK) con lo que
+  dicen la CLI de Claude, `model/list` de Codex o el listado de DeepSeek, Kimi y MiniMax (caché en `~/.cache/claude-panel/models.json`,
+  sin keys). Lo que llega de fuera se valida ahí; una lista mala o vacía no quita modelos, no cambia la elección ni escribe
+  preferencias, y `small_model`, `probe_model` y `compact_window` no cambian solos.
   Con un proveedor que no sea la suscripción de Claude no se consulta nada de claude.ai ni se muestra dinero. Las señales de uso
   llevan la generación del chat: la ventana descarta las que llegan tarde.
 - **Dos motores** (`Provider.engine`): `claude` (`ClaudeBridge`) y `codex` (GPT: `core/codex_bridge.py` sobre `codex app-server`,
@@ -207,7 +211,8 @@ queda lo que no se puede romper.
   el helper gana al login de Claude (comprobado con la CLI 2.1.341 contra un servidor local). El helper no hace logs, no importa Qt y
   se ejecuta con `-P -E` (la carpeta de la sesión, donde Claude puede escribir, no entra en `sys.path`, ni el `PYTHONPATH` del shell). El proceso de la app **no
   la persiste**: la leen un instante el puente al comprobar que está (`_require_key`), el repaso al comprobar la del chat
-  (`_key_state`) y el flujo al probarla o guardarla (`ui/provider_flow.py`); el helper la lee al arrancar la CLI. Nunca va a un archivo,
+  (`_key_state`), el hilo que pide la lista de modelos (`model_catalog.refresh`: solo a la URL fija de su proveedor, sin
+  redirecciones) y el flujo al probarla o guardarla (`ui/provider_flow.py`); el helper la lee al arrancar la CLI. Nunca va a un archivo,
   a `os.environ`, a una preferencia ni a una opción de la CLI. Todo acceso al llavero va **fuera del hilo de la UI** (un KWallet bloqueado no congela la app).
   `providers.scrub` quita de lo que muestra el puente cualquier cosa con forma de key. El SDK mezcla `{**os.environ, **options.env}`
   y la CLI lee una variable vacía como ausente, así que `provider_env` pone todas las variables del proveedor a `""` aunque el shell

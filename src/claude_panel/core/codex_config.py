@@ -182,7 +182,7 @@ def thread_params(
         "approvalPolicy": APPROVAL_POLICY,
         "approvalsReviewer": "user",
         "sandbox": SANDBOX,
-        "config": {"model_reasoning_effort": provider.valid_effort(effort)},
+        "config": {"model_reasoning_effort": provider.valid_effort(effort, provider.valid_model(model))},
     }
     if provider.uses_key:
         params["modelProvider"] = API_PROVIDER_ID

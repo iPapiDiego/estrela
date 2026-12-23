@@ -37,7 +37,15 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from claude_panel import config
-from claude_panel.core import codex_config, codex_review, key_check, memory_prompt, permissions, providers
+from claude_panel.core import (
+    codex_config,
+    codex_review,
+    key_check,
+    memory_prompt,
+    model_catalog,
+    permissions,
+    providers,
+)
 from claude_panel.core.codex_client import CodexClient, CodexError
 from claude_panel.core.fileio import write_text_atomic
 from claude_panel.core.memory import MemoryStore
@@ -171,6 +179,7 @@ class CodexBridge(QObject):
     context_attached = Signal(str)  # companion mode: the desktop context sent with the message
     capture_privacy = Signal(bool, object)  # no tool captures yet
     memory_learned = Signal(str)  # what a review of a chat added to the profile («a; b»), to tell the user
+    models_changed = Signal(str, object)  # id of the provider, [ModelInfo]: the models it offers now
 
     def __init__(
         self,
@@ -181,7 +190,7 @@ class CodexBridge(QObject):
         provider: str = providers.GPT.id,  # id of a provider of Codex (core/providers.py)
     ):
         super().__init__()
-        self.provider = _codex_provider(provider)
+        self.provider = model_catalog.load(_codex_provider(provider))
         self.model = self.provider.valid_model(model)
         self.effort = self.provider.valid_effort(effort)
         if permission_mode == "auto" and not self.provider.auto_mode:
@@ -215,6 +224,7 @@ class CodexBridge(QObject):
         self._retiring = False
         self._review_lock = asyncio.Lock()  # the reviews of this bridge go one at a time, in the order asked
         self._review_tasks: set[asyncio.Task] = set()
+        self._model_tasks: set[asyncio.Task] = set()  # model/list under way
         self._connections = asyncio.Lock()  # one connect, reconnect or suspend at a time
         self._hidden: asyncio.Future | None = None
         self._loop = asyncio.new_event_loop()
@@ -253,6 +263,11 @@ class CodexBridge(QObject):
     def set_effort(self, effort: str) -> None:
         self.effort = self.provider.valid_effort(effort)  # it goes with the next turn/start
 
+    def update_provider(self, provider: providers.Provider) -> None:
+        """A newer list of models of the active provider: nothing restarts and the chosen model stays."""
+        if provider.id == self.provider.id:
+            self.provider = provider
+
     def capabilities(self) -> providers.Capabilities:
         return providers.capabilities(self.provider, self.model)
 
@@ -263,7 +278,7 @@ class CodexBridge(QObject):
         """GPT by subscription or by API key: Codex starts again with its config, in a NEW chat. A provider of
         Claude needs a ClaudeBridge: ValueError."""
         self._chatgpt_owner = None
-        self.provider = _codex_provider(provider)
+        self.provider = model_catalog.load(_codex_provider(provider))
         self.model = self.provider.valid_model(model)
         self.effort = self.provider.valid_effort(effort)
         if self.permission_mode == "auto" and not self.provider.auto_mode:
@@ -563,6 +578,10 @@ class CodexBridge(QObject):
                 )
                 self._auth.check()
             self.ready.emit()
+            # in a task of its own: the answer can take seconds and a turn must not wait for it
+            task = asyncio.create_task(self._list_models(client, self.provider.id))
+            self._model_tasks.add(task)
+            task.add_done_callback(self._model_tasks.discard)
         except Exception as e:  # noqa: BLE001 - shown to the user
             if client is not None:
                 await client.close()
@@ -580,6 +599,18 @@ class CodexBridge(QObject):
             if client is not None:
                 await client.close()
             raise
+
+    async def _list_models(self, client: CodexClient, provider_id: str) -> None:
+        """The models Codex offers for this account (`model/list`)."""
+        try:
+            result = await client.request("model/list", {"limit": 100})  # one page has them all
+            infos = model_catalog.from_codex(result["data"])
+        except Exception:  # noqa: BLE001 - an extra: a Codex that does not say leaves the list as it was
+            return
+        if infos and client is self._client:
+            with contextlib.suppress(OSError):
+                model_catalog.save(provider_id, infos)
+            self.models_changed.emit(provider_id, infos)
 
     def _connecting(self, generation: int) -> bool:
         return not self._closed and not self.suspended and generation == self.chatgpt_generation
@@ -782,10 +813,11 @@ class CodexBridge(QObject):
     def _turn_params(self, thread_id: str, text: str, images: list[tuple[str, str]]) -> dict:
         content = [{"type": "text", "text": text, "text_elements": []}] if text else []
         content += [{"type": "image", "url": f"data:{mime};base64,{data}"} for mime, data in images]
-        params = {"threadId": thread_id, "input": content, "model": self.model, "effort": self.effort}
+        effort = self.provider.valid_effort(self.effort, self.model)  # the model may not take the chosen one
+        params = {"threadId": thread_id, "input": content, "model": self.model, "effort": effort}
         mode = "plan" if self.permission_mode == "plan" else "default"
         if mode == "plan" or self._in_plan:  # Codex keeps the mode for the next turns: say when it is left
-            settings = {"model": self.model, "reasoning_effort": self.effort, "developer_instructions": None}
+            settings = {"model": self.model, "reasoning_effort": effort, "developer_instructions": None}
             params["collaborationMode"] = {"mode": mode, "settings": settings}
             self._in_plan = mode == "plan"
         return params

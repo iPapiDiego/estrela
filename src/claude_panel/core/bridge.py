@@ -61,7 +61,7 @@ from claude_panel.config import (
     USER_NAME,
     USER_SKILLS_DIR,
 )
-from claude_panel.core import key_check, memory_review, permissions, providers, tools_server
+from claude_panel.core import key_check, memory_review, model_catalog, permissions, providers, tools_server
 from claude_panel.core.images import image_message
 from claude_panel.core.memory import MemoryStore
 from claude_panel.core.tools import (
@@ -116,6 +116,7 @@ class ClaudeBridge(QObject):
     # None for the whole screen: the window hides if it is in the way and calls `panel_hidden`.
     capture_privacy = Signal(bool, object)
     memory_learned = Signal(str)  # what a review of a chat added to the profile («a; b»), to tell the user
+    models_changed = Signal(str, object)  # id of the provider, [ModelInfo]: the models it offers now
 
     def __init__(
         self,
@@ -126,7 +127,7 @@ class ClaudeBridge(QObject):
         provider: str = providers.DEFAULT_PROVIDER,  # id of the provider (core/providers.py)
     ):
         super().__init__()
-        self.provider = providers.get(provider)
+        self.provider = model_catalog.load(providers.get(provider))
         self.model = self.provider.valid_model(model)
         self.effort = effort
         if permission_mode == "auto" and not self.provider.auto_mode:
@@ -184,10 +185,18 @@ class ClaudeBridge(QObject):
 
     def set_model(self, model: str) -> None:
         previous, self.model = self.model, model
-        if not self.provider.native_models:
-            self._restart()  # the model is in the CLI's environment (subagents too): reconnect, same conversation
-            return
+        effort_changes = self.provider.valid_effort(self.effort, previous) != self.provider.valid_effort(
+            self.effort, model
+        )
+        if not self.provider.native_models or effort_changes:
+            self._restart()  # the model of a third party is in the CLI's environment (subagents too) and the effort
+            return  # only goes at launch: reconnect, same conversation
         self._submit(self._apply_model(model, previous))
+
+    def update_provider(self, provider: providers.Provider) -> None:
+        """A newer list of models of the active provider: nothing restarts and the chosen model stays."""
+        if provider.id == self.provider.id:
+            self.provider = provider
 
     def capabilities(self) -> providers.Capabilities:
         """What the active provider can do with the active model (the window asks this too)."""
@@ -208,9 +217,9 @@ class ClaudeBridge(QObject):
         history belongs to the other provider) and the new CLI starts with the new environment and its key helper.
         Nothing is logged out and no key is deleted. «Auto» goes back to «Preguntar» if the provider cannot do it.
         """
-        self.provider = providers.get(provider)
+        self.provider = model_catalog.load(providers.get(provider))
         self.model = self.provider.valid_model(model)
-        self.effort = self.provider.valid_effort(effort)
+        self.effort = self.provider.valid_effort(effort, self.model)
         if self.permission_mode == "auto" and not self.provider.auto_mode:
             self.permission_mode = DEFAULT_PERMISSION_MODE
         self._mode_before_plan = DEFAULT_PERMISSION_MODE if self.permission_mode == "plan" else self.permission_mode
@@ -409,7 +418,7 @@ class ClaudeBridge(QObject):
             cwd=str(SESSION_DIR),
             cli_path=str(CLAUDE_BIN),
             model=self.model,
-            effort=self.effort,
+            effort=self.provider.valid_effort(self.effort, self.model),
             resume=self.session_id,
             permission_mode=self.permission_mode,
             setting_sources=["project"],
@@ -448,12 +457,17 @@ class ClaudeBridge(QObject):
         try:
             await asyncio.to_thread(self._require_key)
             client = ClaudeSDKClient(options=self._options())
+            provider = self.provider
             await client.connect()
             if self._closed or self._client is not None or generation != self._conversation:
                 await self._disconnect(client)  # one is already there, or the chat/provider was left behind
                 return
             self._client = client  # only after a successful connect
             self.ready.emit()
+            if provider.native_models:  # a third party's CLI only repeats the models of its environment
+                await self._list_models(client, provider.id)
+            else:
+                model_catalog.refresh(provider, self.models_changed.emit)
             if self.session_id:
                 await self._emit_context()
         except Exception as e:  # noqa: BLE001 - shown to the user
@@ -461,6 +475,17 @@ class ClaudeBridge(QObject):
                 await self._disconnect(client)  # `connect()` may fail with the CLI process already started
             if generation == self._conversation:  # not the failure of a provider or chat that was left behind
                 self.finished.emit(f"No pude iniciar {self.provider.name}: {self._friendly(str(e))}")
+
+    async def _list_models(self, client: ClaudeSDKClient, provider_id: str) -> None:
+        """The models the CLI offers: it got them when it connected, nothing is asked nor sent."""
+        try:
+            infos = model_catalog.from_claude((await client.get_server_info())["models"])
+        except Exception:  # noqa: BLE001 - an extra: a CLI that does not say leaves the list as it was
+            return
+        if infos:
+            with contextlib.suppress(OSError):
+                model_catalog.save(provider_id, infos)
+            self.models_changed.emit(provider_id, infos)
 
     @staticmethod
     async def _disconnect(client: ClaudeSDKClient | None) -> None:

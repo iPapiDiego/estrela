@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QActionGroup, QImage, QKeyEvent, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -135,6 +135,7 @@ class CompactCombo(ElidedCombo):
     The minimum is `MIN_WIDTH`, or, with `keeps`, the first `keeps` characters of the selected text and «…»."""
 
     MIN_WIDTH = 72
+    popup_closed = Signal()  # the list was closed, by a choice or without one
 
     def __init__(self, keeps: int = 0):
         super().__init__()
@@ -155,6 +156,15 @@ class CompactCombo(ElidedCombo):
                 text = text[: self._keeps].rstrip() + "…"
             width = self._width_of(text) + self.CHROME
         return QSize(min(width, self.sizeHint().width()), super().minimumSizeHint().height())
+
+    def showPopup(self) -> None:
+        super().showPopup()
+        self.view().window().installEventFilter(self)  # a click outside hides it without calling hidePopup
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Hide:  # only the window of the list has this filter
+            self.popup_closed.emit()
+        return super().eventFilter(watched, event)
 
     def select_data(self, value, quiet: bool = False) -> None:
         if quiet:
@@ -181,6 +191,8 @@ class Composer(QWidget):
     mode_changed = Signal(str)  # permission mode chosen by the user
     image_blocked = Signal(str)  # an image was refused (model without vision): the reason, for the window to say
     vision_changed = Signal(bool, str)  # the model sees images or not (now), and why not
+    models_refreshed = Signal(object)  # the Provider whose newer list is now shown (refresh_models)
+    model_retired = Signal(str, str)  # the chosen model is not in the newer list: its label, the one shown now
 
     def __init__(
         self,
@@ -192,6 +204,8 @@ class Composer(QWidget):
         super().__init__()
         self.busy = False
         self.provider = provider
+        self._effort = effort  # the one the user chose: shown again when the model takes it
+        self._waiting: providers.Provider | None = None  # a newer list that is not shown yet
         self.permission_mode = mode
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 4, 12, 12)
@@ -232,8 +246,11 @@ class Composer(QWidget):
         self.model.setToolTip("Modelo")
         self.effort = CompactCombo()
         self.effort.setToolTip(EFFORT_TIP)
+        self.model.currentIndexChanged.connect(lambda _i: self._fill_efforts())  # before the window is told
         self.model.currentIndexChanged.connect(lambda _i: self.model_changed.emit(self.model.currentData()))
-        self.effort.currentIndexChanged.connect(lambda _i: self.effort_changed.emit(self.effort.currentData()))
+        self.effort.currentIndexChanged.connect(lambda _i: self._effort_picked())
+        for combo in (self.model, self.effort):
+            combo.popup_closed.connect(self._apply_models, Qt.QueuedConnection)  # after the choice made in it
 
         self.mode = QToolButton()
         self.mode.setObjectName("attach")
@@ -279,6 +296,7 @@ class Composer(QWidget):
         self.model.setEnabled(not busy)
         self.effort.setEnabled(not busy)
         self.mode.setEnabled(not busy)
+        self._apply_models()
 
     def set_provider(self, provider: providers.Provider, model: str, effort: str) -> None:
         """Fill the model and effort lists from the provider (without telling anybody: the window knows).
@@ -286,17 +304,8 @@ class Composer(QWidget):
         Only what the provider can do is offered: «Auto» is hidden if its classifier does not work there.
         """
         self.provider = provider
-        for combo, items, value, text in (
-            (self.model, provider.models, provider.valid_model(model), "{}"),
-            (self.effort, provider.efforts, provider.valid_effort(effort), "Esfuerzo {}"),
-        ):
-            combo.blockSignals(True)
-            combo.clear()
-            for label, data in items:
-                combo.addItem(text.format(label if combo is self.model else label.lower()), data)
-            combo.select_data(value)
-            combo.blockSignals(False)
-            combo.updateGeometry()
+        self._effort, self._waiting = effort, None
+        self._fill(provider.valid_model(model))
         for action in self._mode_actions.actions():
             if action.data() == "auto":
                 action.setVisible(provider.auto_mode)
@@ -305,6 +314,18 @@ class Composer(QWidget):
         self._update_vision()
         if hasattr(self, "send"):  # not during __init__: the button is created after the first set_provider
             self._update_send()
+
+    def refresh_models(self, provider: providers.Provider) -> None:
+        """A newer list of the models of the provider shown. It keeps the chosen one and does not say that anything
+        changed; with a list open or an answer under way it waits for them to end."""
+        if provider.id == self.provider.id:
+            self._waiting = provider
+            self._apply_models()
+
+    def show_model(self, model: str) -> None:
+        """Put the selector back on `model` (a change that failed), with its efforts, without telling anybody."""
+        self.model.select_data(model, quiet=True)
+        self._fill_efforts()
 
     def capabilities(self) -> providers.Capabilities:
         """What the shown provider can do with the chosen model."""
@@ -387,6 +408,45 @@ class Composer(QWidget):
         return bool(self.input.toPlainText().strip()) or bool(len(self.attachments))
 
     # ------------------------------------------------------------ private
+    def _fill(self, model: str) -> None:
+        """The lists of `self.provider` with `model` chosen; nobody is told."""
+        self.model.blockSignals(True)
+        self.model.clear()
+        for label, value in self.provider.models:
+            self.model.addItem(label, value)
+        self.model.select_data(model)
+        self.model.blockSignals(False)
+        self._fill_efforts()
+
+    def _fill_efforts(self) -> None:
+        """The efforts the chosen model takes, with the user's one if it is among them."""
+        model = self.model.currentData()
+        self.effort.blockSignals(True)
+        self.effort.clear()
+        for label, value in self.provider.efforts_for(model):
+            self.effort.addItem(f"Esfuerzo {label.lower()}", value)
+        self.effort.select_data(self.provider.valid_effort(self._effort, model))
+        self.effort.blockSignals(False)
+
+    def _effort_picked(self) -> None:
+        self._effort = self.effort.currentData()
+        self.effort_changed.emit(self._effort)
+
+    def _apply_models(self) -> None:
+        provider = self._waiting
+        if provider is None or self.busy or self.model.view().isVisible() or self.effort.view().isVisible():
+            return
+        self._waiting = None
+        if provider == self.provider:
+            return
+        chosen, label = self.model.currentData(), self.model.currentText()
+        self.provider = provider
+        self._fill(provider.valid_model(chosen))
+        self.models_refreshed.emit(provider)
+        if self.model.currentData() != chosen:
+            self.model_retired.emit(label, self.model.currentData())
+        self._update_vision()
+
     def _shows_stop(self) -> bool:
         """Busy and nothing written: the button stops Claude. With a draft it queues it."""
         return self.busy and not self.has_draft()
