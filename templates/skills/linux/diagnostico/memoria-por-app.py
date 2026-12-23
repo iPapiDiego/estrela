@@ -28,6 +28,16 @@ APPS = [
 ]
 
 
+# The last entry is KDE's desktop: on GNOME or Hyprland it is theirs instead.
+OTHER_DESKTOPS = {
+    "GNOME": ("Escritorio GNOME (gnome-shell)", r"gnome-shell|gnome-session|gsd-|mutter|xdg-desktop-portal"),
+    "HYPRLAND": ("Escritorio Hyprland", r"[Hh]yprland|hypridle|hyprpaper|hyprlock|xdg-desktop-portal"),
+}
+for name in os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":"):
+    if name in OTHER_DESKTOPS:
+        APPS[-1] = OTHER_DESKTOPS[name]
+
+
 def field(text: str, name: str) -> int:
     m = re.search(rf"^{name}:\s+(\d+)", text, re.M)
     return int(m.group(1)) if m else 0

@@ -6,8 +6,8 @@ the coroutines at the end run them with active_window.run_program. Typing goes t
 
 macOS: one osascript per action, with System Events (needs Accessibility). Waiting for an app is a short
 loop that checks it is in front, never a fixed sleep. Linux: ydotool for the keys (its daemon is turned on
-once, see ACTIVATE_SCRIPT), wl-copy and wl-paste for the clipboard, and a one-shot KWin script to bring an
-app to the front (kwin_watch.run_once).
+once, see ACTIVATE_SCRIPT), wl-copy and wl-paste for the clipboard, and the desktop's backend to bring an
+app to the front (window_backend.py; on KDE a one-shot KWin script).
 """
 
 import asyncio
@@ -331,7 +331,7 @@ def contact_phone(contact: Contact) -> str | None:
     return next((f"+{digits}" for phone in contact.phones if (digits := normalize_phone(phone))), None)
 
 
-# ------------------------------------------------------------ Linux: KWin and ydotool
+# ------------------------------------------------------------ Linux: the window in front and ydotool
 def kwin_front_script(app: str) -> str:
     """KWin JS that gives the keyboard to a window by class or title (an exact match first)."""
     return f"""const TARGET = {json.dumps(app.lower())};
@@ -347,6 +347,11 @@ if (found) {{
   workspace.activeWindow = found;
 }}
 """
+
+
+def kwin_activate(app: str) -> bool:
+    """KDE: run that script. Blocks on D-Bus."""
+    return kwin_watch.run_once(kwin_front_script(app))
 
 
 def socket_answers(path: str) -> bool:
@@ -386,17 +391,46 @@ ACTIVATE_SCRIPT = """\
 set -eu
 uid=$1
 gid=$2
-case "$uid$gid" in
-  *[!0-9]*|"") echo "uid o gid no válidos" >&2; exit 2 ;;
-esac
+for id in "$uid" "$gid"; do
+  case "$id" in
+    *[!0-9]*|"") echo "uid o gid no válidos" >&2; exit 2 ;;
+  esac
+done
 need=""
 command -v ydotoold >/dev/null 2>&1 || need="$need ydotool"
 command -v wl-copy >/dev/null 2>&1 || need="$need wl-clipboard"
+failed() { echo "No se pudo instalar$need: quizá tu distribución no tiene ese paquete" >&2; exit 8; }
 if [ -n "$need" ]; then
-  command -v dnf >/dev/null 2>&1 || { echo "Instala$need con el gestor de paquetes de tu sistema" >&2; exit 3; }
-  dnf install -y $need
+  if [ -e /run/ostree-booted ]; then
+    echo "Sistema atómico: ejecuta «rpm-ostree install$need», reinicia y vuelve a pulsar Activar" >&2
+    exit 7
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y $need || failed
+  elif command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y $need || failed
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -S --noconfirm --needed $need || failed
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install $need || failed
+  else
+    echo "Instala$need con el gestor de paquetes de tu sistema" >&2
+    exit 3
+  fi
 fi
-daemon=$(command -v ydotoold)
+daemon=$(command -v ydotoold) || {
+  echo "No quedó instalado ydotoold: el ydotool de tu sistema es antiguo (0.1.x) o el paquete no lo trae" >&2
+  exit 8
+}
+# 0.1.x (Debian 12, older Ubuntu) has one fixed socket and none of these options: no service that would only fail
+limit=""
+command -v timeout >/dev/null 2>&1 && limit="timeout 5"  # one that ignores --help would run for ever, as root
+case "$($limit "$daemon" --help 2>&1 </dev/null || true)" in
+  *--socket-path*) ;;
+  *)
+    echo "La versión de ydotool de tu sistema es antigua (0.1.x) y no sirve: hace falta la 1.0 o más nueva" >&2
+    exit 6
+    ;;
+esac
 modprobe uinput || true
 echo uinput > /etc/modules-load.d/claude-panel-uinput.conf
 cat > /etc/systemd/system/@SERVICE@ <<UNIT
@@ -552,8 +586,10 @@ async def target_app(app: str | None) -> str | None:
 
 
 async def _bring_to_front_linux(app: str) -> bool:
-    """Have KWin activate the window, wait until it reports it, and a moment more."""
-    if not await asyncio.to_thread(kwin_watch.run_once, kwin_front_script(app)):
+    """Have the desktop activate the window, wait until it reports it, and a moment more."""
+    from claude_panel.system import window_backend  # it brings widgets: core/ imports this module
+
+    if not await asyncio.to_thread(window_backend.backend().activate_app, app):
         return False
     found = await _wait_for(lambda: _in_front(app), FRONT_WAIT_S)
     await asyncio.sleep(LINUX_FRONT_SETTLE_S)  # the panel may still hold the keyboard

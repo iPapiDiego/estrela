@@ -18,7 +18,7 @@ description: Cambiar la apariencia y el comportamiento de KDE Plasma 6 (tema, co
 | Tema global | `plasma-apply-lookandfeel --list`, `plasma-apply-lookandfeel -a org.kde.breezedark.desktop` |
 | Fondo | `plasma-apply-wallpaperimage /ruta/imagen.jpg` |
 | Cursor / tema de Plasma | `plasma-apply-cursortheme`, `plasma-apply-desktoptheme` |
-| Recargar KWin | `qdbus-qt6 org.kde.KWin /KWin reconfigure` |
+| Recargar KWin | `qdbus-qt6 org.kde.KWin /KWin reconfigure` (fuera de Fedora puede llamarse `qdbus6`) |
 | Paneles y widgets (JS) | `qdbus-qt6 org.kde.plasmashell /PlasmaShell evaluateScript '<js>'` |
 | Reiniciar plasmashell | `kquitapp6 plasmashell; kstart plasmashell &` (avisa antes: la barra parpadea) |
 

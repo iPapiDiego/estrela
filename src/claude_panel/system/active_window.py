@@ -2,8 +2,9 @@
 
 While you type in the panel it is the active window, so what counts is the one under it.
 macOS asks the window server (CoreGraphics through ctypes, no new dependency). On Wayland only
-KWin knows: system/kwin_watch.py tells the app over D-Bus (window_dbus.py), and the last answer
-is kept here for Claude's tools, which read it from the asyncio thread.
+the desktop knows: KWin (system/kwin_watch.py) and the GNOME extension tell the app over D-Bus
+(window_dbus.py), Hyprland over its sockets (backend_hyprland.py), and the last answer is kept here
+for Claude's tools, which read it from the asyncio thread.
 """
 
 import asyncio
@@ -61,8 +62,8 @@ def frontmost_window() -> WindowInfo | None:
 
 
 def update_from_kwin(text: str) -> None:
-    """What the KWin script says: a window as JSON, or null when it is gone. Anything else is ignored."""
-    global _kwin_window
+    """What the KWin script (or the GNOME extension) says: a window as JSON, or null when it is gone.
+    Anything else is ignored."""
     try:
         data = json.loads(text)
         info = None
@@ -76,6 +77,12 @@ def update_from_kwin(text: str) -> None:
             )
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return
+    set_front(info)
+
+
+def set_front(info: WindowInfo | None) -> None:
+    """The window in front as any Linux desktop reports it (None: there is none); ours does not count."""
+    global _kwin_window
     if info and (info.pid == os.getpid() or info.app == config.APP_ID):
         return  # ours: the one under it is still what matters
     with _lock:
@@ -84,12 +91,17 @@ def update_from_kwin(text: str) -> None:
 
 def update_panel_from_kwin(text: str) -> None:
     """Where KWin says the panel is: {"x", "y", "width", "height"} as JSON, or null. Anything else is ignored."""
-    global _panel_geometry
     try:
         data = json.loads(text)
         geometry = None if data is None else tuple(round(data[key]) for key in ("x", "y", "width", "height"))
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return
+    set_panel(geometry)
+
+
+def set_panel(geometry: tuple | None) -> None:
+    """(x, y, width, height) of our window as the desktop reports it; None if it is not on screen."""
+    global _panel_geometry
     with _lock:
         _panel_geometry = geometry
 

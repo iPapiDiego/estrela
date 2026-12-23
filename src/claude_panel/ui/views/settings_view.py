@@ -366,6 +366,11 @@ class SettingsView(QWidget):
         self._screen_off.setWordWrap(True)
         self._screen_off.hide()
         col.addWidget(self._screen_off)
+        self._desktop_limits = QLabel("")  # Linux: what this desktop cannot do with windows
+        self._desktop_limits.setObjectName("muted")
+        self._desktop_limits.setWordWrap(True)
+        self._desktop_limits.hide()
+        col.addWidget(self._desktop_limits)
         return section
 
     @staticmethod
@@ -394,6 +399,16 @@ class SettingsView(QWidget):
     def _show_state(label: QLabel, ok: bool, yes: str, no: str) -> None:
         label.setText(yes if ok else no)
         label.setStyleSheet(f"color:{GREEN if ok else YELLOW};")
+
+    def show_desktop_limits(self, missing: tuple[str, ...]) -> None:
+        self._desktop_limits.setText(soft_breaks("\n".join(missing)))
+        self._desktop_limits.setVisible(bool(missing))
+
+    def show_login_unavailable(self, message: str) -> None:
+        """The login could not be opened: say why, and the button can be pressed again."""
+        self._login.setEnabled(True)
+        self._status.setText(soft_breaks(message))
+        self._status.show()
 
     def show_screen_access(self, granted: bool) -> None:
         self._show_state(self.screen_status, granted, "concedido", "falta permiso")

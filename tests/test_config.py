@@ -1,5 +1,6 @@
 """What changes with the system: the prompt and the session notes."""
 
+import os
 import subprocess
 import sys
 import tomllib
@@ -9,6 +10,7 @@ import pytest
 
 from claude_panel import config
 from conftest import stop_bridge
+from linux_app_fakes import OS_RELEASES, fake_os_release
 
 
 def test_platform():
@@ -17,7 +19,9 @@ def test_platform():
     assert config.system_prompt_append(expected) == config.SYSTEM_PROMPT_APPEND
 
 
-def test_linux_prompt():
+def test_linux_prompt(monkeypatch, tmp_path):
+    fake_os_release(monkeypatch, tmp_path, OS_RELEASES["fedora"])  # whatever distro the tests run on
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     assert config.system_prompt_append("linux") == (
         f"Estás dentro de una ventanita de chat en el escritorio KDE de {config.USER_NAME}. "
         "La interfaz muestra Markdown sencillo en burbujas estrechas: respuestas cortas, "
@@ -32,6 +36,18 @@ def test_linux_prompt():
         "no osascript ni ydotool a mano. Modificar un documento del usuario es modificar ESE archivo, "
         "no una copia: sigue la skill apps-y-documentos."
     )
+
+
+@pytest.mark.parametrize(
+    ("family", "desktop", "distro_name"), [("debian", "GNOME", "Ubuntu"), ("arch", "Hyprland", "Arch")]
+)
+def test_linux_prompt_of_another_distro_and_desktop(monkeypatch, tmp_path, family, desktop, distro_name):
+    fake_os_release(monkeypatch, tmp_path, OS_RELEASES[family])
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    prompt = config.system_prompt_append("linux")
+    assert distro_name in prompt and desktop in prompt and config.USER_NAME in prompt
+    assert "KDE" not in prompt and "Fedora" not in prompt
+    assert "pkexec <comando>" in prompt and "nunca uses sudo ni pidas la contraseña en el chat" in prompt
 
 
 def test_macos_prompt():
@@ -103,11 +119,12 @@ def test_root_texts():
     assert bypass == f"Ejecuta todo sin preguntar. Solo root ({config.ROOT_PROMPT}) sigue pidiendo contraseña."
 
 
-def test_read_only_examples(qapp, monkeypatch):
+def test_read_only_examples(qapp, monkeypatch, tmp_path):
     from PySide6.QtWidgets import QLabel
 
     from claude_panel.ui.views.settings_view import SettingsView
 
+    fake_os_release(monkeypatch, tmp_path, OS_RELEASES["fedora"])  # the examples are those of the distro
     assert config.read_only_examples("linux") == "free, df, ps, sensors, journalctl o dnf list"
     assert config.read_only_examples("macos") == "vm_stat, df, ps, pmset -g o brew list"
     monkeypatch.setattr(config, "READ_ONLY_EXAMPLES", "XYZ")
@@ -125,8 +142,11 @@ def write_notes(session):
     """Run the part of install/linux.sh that writes the session notes (the rest needs Fedora)."""
     script = (config.ROOT / "scripts" / "install" / "linux.sh").read_text()
     start, end = script.index('mkdir -p "$SESSION"'), script.index('echo "== Habilidades')
-    setup = 'set -euo pipefail\nok() { :; }\nROOT=$1 SESSION=$2 USER_NAME=Ana SYSTEM="Fedora"\n'
-    subprocess.run(["bash", "-c", setup + script[start:end], "notes", str(config.ROOT), str(session)], check=True)
+    # no -u: the section may use what the lines above it set (the desktop), which this piece leaves out
+    setup = 'set -eo pipefail\nok() { :; }\nROOT=$1 SESSION=$2 USER_NAME=Ana SYSTEM="Fedora"\n'
+    env = {**os.environ, "XDG_CURRENT_DESKTOP": "KDE"}
+    command = ["bash", "-c", setup + script[start:end], "notes", str(config.ROOT), str(session)]
+    subprocess.run(command, env=env, check=True)
     return (session / "CLAUDE.md").read_text()
 
 

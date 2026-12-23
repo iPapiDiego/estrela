@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Remove what scripts/install/linux.sh installed: launcher, icons, Meta+C, the KWin rule and the venv.
+# Remove what scripts/install/linux.sh installed: launcher, icons, the shortcut, the KWin or Hyprland rule, the GNOME
+# extension and the venv. It goes by what is there, whatever desktop the session is now.
 # Your data (chats, notes, preferences, skills, memory, cache) stays unless you ask. Usage: scripts/uninstall.sh [--purge-data]
 # Running it again is fine: it only removes what is still there.
 set -euo pipefail
@@ -21,6 +22,15 @@ DATA=(
 
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  ! %s\n' "$*"; }
+
+# Arch, openSUSE and Debian name it qdbus6, and Ubuntu 24.04 only ships it by path.
+if ! command -v qdbus-qt6 >/dev/null 2>&1; then
+  if command -v qdbus6 >/dev/null 2>&1; then
+    qdbus-qt6() { qdbus6 "$@"; }
+  elif [ -x /usr/lib/qt6/bin/qdbus ]; then
+    qdbus-qt6() { /usr/lib/qt6/bin/qdbus "$@"; }
+  fi
+fi
 
 PURGE=no
 for arg in "$@"; do
@@ -78,7 +88,7 @@ if command -v kwriteconfig6 >/dev/null; then
     kwriteconfig6 --file kglobalshortcutsrc --group services --group claude-panel.desktop --key _launch --delete
   fi
   ok "atajo Meta+C"
-else
+elif grep -qs claude-panel.desktop "$CONFIG/kglobalshortcutsrc"; then
   warn "No está kwriteconfig6: quita el atajo Meta+C en Preferencias del sistema > Atajos."
 fi
 if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
@@ -123,9 +133,21 @@ elif [ -n "$ids" ]; then
   done
   if command -v qdbus-qt6 >/dev/null; then qdbus-qt6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true; fi
   ok "regla de ventana de KWin (copia anterior en $RULES.bak-claude-uninstall)"
-else
+elif [ -f "$RULES" ]; then
   ok "no había regla de ventana de KWin"
 fi
+
+# GNOME and Hyprland, if the installer set something up there (before the venv goes: it may be the only python).
+desktop_setup() {  # $1 = gnome-remove | hypr-remove
+  local py
+  py=$(command -v python3 || echo "$ROOT/venv/bin/python")
+  "$py" "$ROOT/scripts/linux_desktop.py" "$1" "$ROOT" || warn "No pude quitar lo de ${1%-remove}: revísalo a mano."
+}
+if [ -e "${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/estrela@claudepanel.github.io" ] ||
+  command -v gsettings >/dev/null 2>&1; then
+  desktop_setup gnome-remove
+fi
+if [ -d "$CONFIG/hypr" ]; then desktop_setup hypr-remove; fi
 
 if [ "$PURGE" = yes ]; then forget_keys; fi
 rm -rf "$ROOT/venv"
@@ -149,6 +171,8 @@ if [ "$PURGE" = yes ]; then
 else
   echo "Tus chats de Estrela van con sus datos. Lo de Claude Code (~/.claude) no se toca."
 fi
-echo
-echo "Si una versión vieja dejó el icono de la barra de arriba, quítalo a mano: clic derecho en el panel >"
-echo "«Entrar en modo de edición», pasa el ratón por el icono de Claude y pulsa «Quitar»."
+if command -v kwriteconfig6 >/dev/null; then  # only Plasma had it
+  echo
+  echo "Si una versión vieja dejó el icono de la barra de arriba, quítalo a mano: clic derecho en el panel >"
+  echo "«Entrar en modo de edición», pasa el ratón por el icono de Claude y pulsa «Quitar»."
+fi

@@ -6,12 +6,13 @@
 
 Estrela es una asistente de escritorio en una ventanita de chat: le preguntas o le pides cosas con tus palabras y, por
 defecto, te pide permiso antes de cambiar nada. Es para quien quiere ayuda con su equipo sin tener que saber de comandos.
-Funciona en la barra de menús de macOS (Mac con Apple silicon) y en la barra de KDE Plasma 6 (Fedora, Wayland).
+Funciona en la barra de menús de macOS (Mac con Apple silicon) y en Linux: Fedora, Debian/Ubuntu, Arch, openSUSE y sus
+derivadas, con KDE Plasma, GNOME, Hyprland u otro escritorio (ver [«Qué escritorio y qué distro»](#qué-escritorio-y-qué-distro)).
 
 > **Necesitas [Claude Code](https://claude.ai/code) instalado** (con Claude, DeepSeek, Kimi, GLM o MiniMax es el motor de la
 > app). GPT usa otro programa, [Codex](#gpt-con-codex), que instalas aparte. Iniciar sesión en Claude solo hace falta si vas a
 > usar tu suscripción.
-> Cómo instalar: [macOS](#instalar-en-macos) · [Fedora](#instalar-con-el-script-fedora-en-macos-para-desarrollar).
+> Cómo instalar: [macOS](#instalar-en-macos) · [Linux](#instalar-en-linux-con-el-script-y-en-macos-para-desarrollar).
 
 <p align="center"><img src="docs/img/bienvenida.png" width="420" alt="La ventana de Estrela recién abierta: el orbe, «Buenos días, Ana» y la caja para escribir"></p>
 
@@ -48,10 +49,10 @@ En una ventana compacta, los controles conservan una fila mientras quepan con et
 Al pasar el cursor por una etiqueta abreviada se ve el texto completo. El menú resalta la opción señalada con el cursor o las flechas.
 
 El asistente puede trabajar en toda tu carpeta personal y tus bibliotecas de Steam, pedir
-root con `pkexec` (KDE te pide la contraseña en una ventana) y trae habilidades para KDE,
-paquetes de Fedora, juegos, ProtonDB, diagnóstico y organizar documentos
+root con `pkexec` (tu escritorio te pide la contraseña en una ventana) y trae habilidades para tu escritorio (KDE, GNOME
+o Hyprland) y los paquetes de tu distro, además de juegos, ProtonDB, diagnóstico y organizar documentos
 ([`templates/skills/`](templates/skills/): `common/`, `linux/` y `macos/`; la sesión ve las
-comunes y las de su sistema). En macOS pide root con la ventana de contraseña del sistema y trae
+comunes y las de su sistema y, en Linux, solo las de tu escritorio y tu distro). En macOS pide root con la ventana de contraseña del sistema y trae
 habilidades para los ajustes de macOS, Homebrew, diagnóstico y organizar documentos.
 Con Claude por suscripción usa también los conectores de la cuenta de claude.ai con la que entres en Estrela.
 
@@ -153,44 +154,91 @@ Las keys de los proveedores siguen en el llavero (servicio `claude-panel`): usa 
 antes de desinstalar, o bórralas después en «Acceso a Llaveros».
 Si antes la instalaste con el script, corre primero `scripts/uninstall.sh`: así no quedan dos apps iguales.
 
-## Instalar con el script (Fedora; en macOS, para desarrollar)
+## Qué escritorio y qué distro
 
-Un solo comando para Fedora (KDE Plasma 6) y macOS: `scripts/install.sh` detecta el sistema.
-Primero, los requisitos de tu sistema (una vez).
+| Escritorio | Abrir u ocultar | Capturas | Qué hay que saber |
+|---|---|---|---|
+| **KDE Plasma 6** | Meta+C | Spectacle | Como siempre. |
+| **GNOME 45 a 51** | Super+C (si está ocupado, Super+Shift+C) | el sistema de capturas de GNOME (puede pedir permiso) | Cierra sesión y vuelve a entrar una vez. El icono de la bandeja necesita una extensión AppIndicator. |
+| **Hyprland** | Super+C o Super+Shift+C (de fábrica Super+C cierra ventanas, así que suele ser la segunda) | `grim` y `slurp` | El icono solo sale si tu barra tiene bandeja. |
+| **Otros** (XFCE, Cinnamon, MATE… y Plasma 5) | creas tú el atajo (el instalador te da la orden) | el sistema de capturas de tu escritorio; Estrela solo puede mirar la pantalla entera | No ve qué app tienes delante, no trae otras al frente ni manda WhatsApp. En Wayland tampoco se queda encima ni recuerda su sitio. |
 
-En Fedora:
+Si las dos teclas están ocupadas, el instalador no toca ninguna y te explica cómo crear el atajo. En
+*Ajustes › Ver y actuar* Estrela dice qué no puede hacer en tu escritorio.
+
+| Distro (y derivadas) | Escribir en otras apps |
+|---|---|
+| **Fedora** (también Silverblue, Kinoite, Bazzite) | sí; en las atómicas instalas tú los paquetes con `rpm-ostree` y reinicias |
+| **Debian** y **Ubuntu** | Ubuntu 26.04 o Debian 14 en adelante; Debian 13 solo con `trixie-backports`; en versiones anteriores, no |
+| **Arch** | sí |
+| **openSUSE** | Tumbleweed sí; Leap no |
+
+Hace falta `ydotool` 1.0 o más nuevo; sin él, todo lo demás funciona. **NixOS, Alpine, Devuan, Artix y las distros sin
+systemd no están admitidas:** el instalador lo dice y no toca nada (`--force` lo intenta).
+
+> La compatibilidad con GNOME, Hyprland y las distros que no son Fedora con KDE es nueva y **todavía no se ha probado en un
+> equipo Linux real**. Si algo falla, cuéntalo en [los *issues*](https://github.com/iPapiDiego/estrela/issues).
+
+## Instalar en Linux con el script (y en macOS para desarrollar)
+
+`scripts/install.sh` detecta tu distro y tu escritorio. **Nunca usa `sudo` ni instala paquetes del sistema:** si falta
+algo, te escribe la orden exacta, la corres tú y vuelves a ejecutarlo.
+
+### Requisitos en Linux
+
+Primero, una vez, [Claude Code](https://claude.ai/code) y `uv`:
 
 ```bash
-sudo dnf install python3-pyside6 qt6-qttools spectacle uv
 curl -fsSL https://claude.ai/install.sh | bash   # Claude Code (la sesión se inicia después, en Estrela)
 ```
 
-En macOS necesitas [Claude Code](https://claude.ai/code) instalado (la sesión se inicia después, en Estrela) y
+| Distro | Qué instalar antes | Si usas KDE, además |
+|---|---|---|
+| Fedora | `sudo dnf install git python3-pyside6 uv` | `sudo dnf install qt6-qttools spectacle` |
+| Debian y Ubuntu | `sudo apt install git curl` y `uv` (abajo) | `sudo apt install qdbus-qt6 kde-spectacle` |
+| Arch | `sudo pacman -S --needed git uv` | `sudo pacman -S --needed qt6-tools spectacle` |
+| openSUSE | `sudo zypper install git curl` y `uv` (abajo) | `sudo zypper install qt6-tools-qdbus spectacle` |
+
+Donde `uv` no está en la distro (y en las Fedora atómicas): `curl -LsSf https://astral.sh/uv/install.sh | sh`.
+En Hyprland, para las capturas, instala además `grim` y `slurp` (el instalador lo avisa).
+
+Luego, la app:
+
+```bash
+git clone https://github.com/iPapiDiego/estrela.git ~/.local/share/claude-panel
+cd ~/.local/share/claude-panel
+scripts/install.sh
+```
+
+Fuera de Fedora, el instalador descarga Qt (PySide6) dentro de la carpeta de Estrela; si al final avisa de que faltan
+librerías, instálalas con la orden que te da. En GNOME, **cierra sesión y vuelve a entrar** para que cargue su extensión.
+
+### macOS (para desarrollar)
+
+Necesitas [Claude Code](https://claude.ai/code) (la sesión se inicia después, en Estrela) y
 [uv](https://docs.astral.sh/uv/). No usa `sudo` ni Homebrew.
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash     # Claude Code
 curl -LsSf https://astral.sh/uv/install.sh | sh    # uv (o: brew install uv)
 uv python install 3.12                             # el Python que usará la app
-```
-
-Luego, la app (igual en los dos):
-
-```bash
-gh repo clone iPapiDiego/estrela ~/.local/share/claude-panel
+git clone https://github.com/iPapiDiego/estrela.git ~/.local/share/claude-panel
 cd ~/.local/share/claude-panel
 scripts/install.sh
 ```
 
-En otro Linux, o sin KDE Plasma, el instalador no toca nada (`--force` lo intenta igualmente).
 `scripts/install.sh --help` muestra todas las opciones.
 
-### En Fedora
+### En Linux
 
-Se abre con **Meta+C** (o «Estrela» en el menú de aplicaciones). Mientras está abierta, su icono está en la bandeja
-del sistema, como en la barra de menús de macOS: clic para mostrarla u ocultarla, clic derecho para el menú (Abrir,
-Nuevo chat, Ajustes…, Abrir al iniciar sesión, Acerca de, Ayuda y Salir). La ✕ solo la oculta; para cerrarla del todo,
-«Salir» en ese menú.
+Se abre con el atajo de la tabla (o «Estrela» en el menú de aplicaciones). Mientras está abierta, su icono está en la
+bandeja del sistema, como en la barra de menús de macOS: clic para mostrarla u ocultarla, clic derecho para el menú
+(Abrir, Nuevo chat, Ajustes…, Abrir al iniciar sesión, Acerca de, Ayuda y Salir). La ✕ solo la oculta; para cerrarla
+del todo, «Salir» en ese menú.
+
+- **Sin bandeja** (GNOME sin AppIndicator, Hyprland sin barra) la ✕ cierra Estrela del todo; la abres otra vez con el
+  atajo o el lanzador.
+- En GNOME, Hyprland y otros, cerrarla con el atajo de tu escritorio (Alt+F4 o similar) sale de Estrela del todo.
 
 ### En macOS
 
@@ -219,8 +267,8 @@ La app del `.dmg` se actualiza desde *Ajustes > Aplicación* (arriba). Con el sc
 cd ~/.local/share/claude-panel && git pull && scripts/install.sh
 ```
 
-Luego reinicia la app: en Fedora, `pkill -f '[c]laude_panel'` y ábrela con Meta+C; en macOS, si la habías
-abierto a mano, ciérrala con «Salir» y ábrela otra vez.
+Luego reinicia la app: en Linux, `pkill -f '[c]laude_panel'` y ábrela con tu atajo (en GNOME, si la actualización cambió
+la extensión, cierra sesión y vuelve a entrar); en macOS, si la habías abierto a mano, ciérrala con «Salir» y ábrela otra vez.
 
 ## Desinstalar (script)
 
@@ -230,17 +278,20 @@ cd ~/.local/share/claude-panel && scripts/uninstall.sh
 
 Conserva tus chats, notas, preferencias, skills, memoria y caché, y las keys de los proveedores en el llavero; con
 `--purge-data` borra todo eso (en macOS la sesión de Claude queda en el llavero: ciérrala antes en Ajustes). Lo de Claude
-Code (`~/.claude`) no se toca. Si instalaste una versión vieja en Fedora, el icono que
+Code (`~/.claude`) no se toca. En Linux quita lo que puso en cualquier escritorio, estés en el que estés: el lanzador y el
+arranque automático; en KDE, el atajo y la regla de ventana; en GNOME, la extensión y el atajo; en Hyprland, su archivo
+`estrela.lua` o `estrela.conf` y la línea que lo carga (deja una copia de tu configuración). Si instalaste una versión vieja en KDE, el icono que
 ponía en la barra de arriba lo quita el instalador actual; si desinstalas sin actualizar, quítalo a mano (clic derecho en el
 panel → «Entrar en modo de edición» → «Quitar» sobre el icono de Claude).
 
-En Fedora, si pulsaste **Activar** en *Ajustes > Ver y actuar*, quedó instalado el servicio `claude-panel-ydotoold` (con `/etc/modules-load.d/claude-panel-uinput.conf`), que es de root: el desinstalador no usa `sudo`, así que no lo quita y te avisa con el comando. Para quitarlo, con la ventana de contraseña del sistema:
+En Linux, si pulsaste **Activar** en *Ajustes > Ver y actuar*, quedó instalado el servicio `claude-panel-ydotoold` (con `/etc/modules-load.d/claude-panel-uinput.conf`), que es de root: el desinstalador no usa `sudo`, así que no lo quita y te avisa con el comando. Para quitarlo, con la ventana de contraseña del sistema:
 
 ```bash
 pkexec /bin/sh -c 'systemctl disable --now claude-panel-ydotoold.service; rm -f /etc/systemd/system/claude-panel-ydotoold.service /etc/modules-load.d/claude-panel-uinput.conf; systemctl daemon-reload'
 ```
 
-`ydotool` y `wl-clipboard` (paquetes de `dnf`) se quedan instalados; quítalos con `sudo dnf remove ydotool wl-clipboard` si no los usas para otra cosa.
+`ydotool` y `wl-clipboard` se quedan instalados; si no los usas para otra cosa, quítalos con el gestor de tu distro
+(`sudo dnf remove`, `sudo apt remove`, `sudo pacman -R` o `sudo zypper remove`, seguido de `ydotool wl-clipboard`).
 
 ## Proveedores
 
@@ -350,7 +401,9 @@ el ingreso real con ChatGPT en macOS y Linux, y la prueba de GPT por API con una
 
 Una casilla en *Ajustes > Inicio* (en la app del `.dmg`, *Ajustes > Aplicación*) y en el menú del icono. Muestra lo que de
 verdad hay en tu equipo y **empieza desactivada** en Linux (la app empaquetada de macOS la activa en el primer arranque). En
-Linux crea `~/.config/autostart/claude-panel.desktop`, que abre la app minimizada (Meta+C o el icono de la bandeja la traen); en
+Linux crea `~/.config/autostart/claude-panel.desktop`, que abre la app sin ventana a la vista (en KDE, minimizada; el atajo o
+el icono de la bandeja la traen). En Hyprland la casilla también vale: el instalador añade una línea de arranque que la
+respeta. En
 macOS, el LaunchAgent que la abre oculta. Desmarcarla borra el archivo. Desde el repositorio en macOS hace falta la
 `~/Applications/Estrela.app` que crea el instalador: sin ella la casilla sale apagada y dice por qué.
 
@@ -378,7 +431,7 @@ marcar «Entiendo los riesgos y los acepto».
 ## Estrela ve tu pantalla
 
 Para trabajar juntos en un documento, un código o un ajuste sin pegar capturas a mano. Funciona en macOS y en
-Fedora KDE (Wayland). No graba ni captura de forma continua: solo se captura cuando
+Linux. No graba ni captura de forma continua: solo se captura cuando
 Estrela lo necesita para responderte.
 
 - **Qué app tienes delante:** Estrela puede preguntar la app y el título de la ventana (en macOS, también la carpeta
@@ -387,7 +440,7 @@ Estrela lo necesita para responderte.
 - **Mirar la pantalla:** pídele «mira mi pantalla» o «¿qué ves aquí?». Captura la ventana que tienes delante (o la
   pantalla completa si se lo pides; en macOS, la principal) y antes **te muestra la tarjeta de permiso**. Nunca
   sale el propio panel: solo se aparta si puede salir en la imagen (en macOS, al capturar la pantalla completa; en
-  Fedora, si está sobre la zona que se recorta, si se captura todo o si no se sabe dónde está). Entonces se oculta unos
+  Linux, si está sobre la zona que se recorta, si se captura todo o si no se sabe dónde está). Entonces se oculta unos
   300 ms durante la captura y vuelve a su sitio sin quitarte el teclado.
 - **Modo acompañar (el ojo de la cabecera):** encendido, cada mensaje lleva en una línea la app, el título y, en
   macOS, la carpeta o dirección que tienes delante (la verás bajo tu mensaje, junto a 👁) y Estrela puede mirar la
@@ -424,21 +477,22 @@ Como la app no tiene firma de Apple, macOS puede volver a pedir Grabación de pa
 actualizar, salvo que la versión venga con la firma estable (`docs/publicar-version.md`). Con el modo Bypass, Estrela
 deja de preguntar, pero macOS sigue pidiendo estos permisos.
 
-### Fedora KDE (Wayland)
+### Linux
 
 No hay ventanas de permisos como en macOS. Lo que sí hace falta:
 
 | Qué | Para qué | Cómo |
 |---|---|---|
-| **`ydotool`** (servicio `ydotoold`) | Escribir y pulsar teclas en otras apps (`type_text`, `press_keys`, `whatsapp_send`). | *Ajustes > Ver y actuar > Activar*: una sola vez, con la ventana de contraseña del sistema (`pkexec`, nunca `sudo`). Instala el servicio `claude-panel-ydotoold`; para quitarlo, mira «Desinstalar». |
+| **`ydotool`** 1.0 o más nuevo (servicio `ydotoold`) | Escribir y pulsar teclas en otras apps (`type_text`, `press_keys`, `whatsapp_send`). | *Ajustes > Ver y actuar > Activar*: una sola vez, con la ventana de contraseña del sistema (`pkexec`, nunca `sudo`). Instala el paquete con el gestor de tu distro (en las atómicas solo te dice la orden) y el servicio `claude-panel-ydotoold`; para quitarlo, mira «Desinstalar». Con `ydotool` 0.1 o sin paquete, lo dice. |
 | **`wl-clipboard`** (`wl-copy` y `wl-paste`) | Pegar texto sin perder lo que tenías copiado. | Lo instala el mismo botón; `scripts/install.sh` avisa si falta. |
-| **Spectacle** y **KWin** | Capturas y saber qué ventana tienes delante. | Vienen con Plasma; no piden nada. |
+| **Capturas y ventana activa** | Mirar la pantalla y saber qué app tienes delante. | KDE: Spectacle y KWin (vienen con Plasma). Hyprland: `grim` y `slurp`. GNOME y otros: el sistema de capturas del escritorio (puede pedir permiso). En GNOME, además, la extensión de Estrela. |
+| **`pkexec` y su agente** | Que puedas escribir la contraseña cuando algo necesita root. | Viene con KDE y GNOME; en Hyprland y otros hay que tener uno en marcha (por ejemplo `hyprpolkitagent`). |
 
 Sin `ydotool`, Estrela sigue viendo la pantalla y las herramientas de actuar explican qué falta.
 
 ## Acerca de y ayuda
 
-En *Ajustes > Acerca de* y desde el menú del icono (Fedora y macOS):
+En *Ajustes > Acerca de* y desde el menú del icono (Linux y macOS):
 
 - **Acerca de:** versión, autor (Diego AP, iPapiDiego), licencia MIT, el código en GitHub y las versiones de
   Claude Code, del SDK, de Python y de Qt. **Copiar información** las copia para pegarlas donde haga falta.
@@ -446,7 +500,7 @@ En *Ajustes > Acerca de* y desde el menú del icono (Fedora y macOS):
   ni rutas de tu equipo; revísalo y envíalo tú.
 - **Notas de la versión:** la página del Release (en español, de `docs/notas-version/`).
 - **Abrir registros:** lo que la app escribe cuando algo falla. En macOS, `~/Library/Logs/claude-panel.log` (la
-  app del `.dmg` siempre; con el script, cuando arranca al iniciar sesión); en Fedora,
+  app del `.dmg` siempre; con el script, cuando arranca al iniciar sesión); en Linux,
   `$XDG_RUNTIME_DIR/claude-panel.log`. Si la lanzas desde una terminal, los mensajes salen en la terminal.
 
 ## Estructura
@@ -458,8 +512,10 @@ src/claude_panel/
   theme/       colores, iconos, estilo y el orbe
   system/      notificaciones, captura y ventana activa
 scripts/       install.sh y uninstall.sh (detectan el sistema; lo de cada uno en install/ y uninstall/),
-               toggle.sh (abrir/ocultar con KWin), build-dmg.sh y claude-panel.spec (el .dmg de macOS),
+               toggle.sh (abrir/ocultar: con KWin en KDE, por D-Bus en el resto), linux_desktop.py (GNOME y Hyprland),
+               build-dmg.sh y claude-panel.spec (el .dmg de macOS),
                make-screenshots.py (las capturas de docs/img/)
+gnome-extension/  la extensión de GNOME que coloca la ventana y sabe qué app tienes delante
 docs/          arquitectura, componentes, cómo agregar funciones y decisiones
 tests/         pruebas (pytest)
 ```

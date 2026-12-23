@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from claude_panel.core.version import read_version
+from claude_panel.system import desktop, distro
 from claude_panel.system.login_item import log_path
 
 PLATFORM = "macos" if sys.platform == "darwin" else "linux"
@@ -101,25 +102,45 @@ def read_only_examples(platform: str) -> str:
     """Commands that run without asking, as Settings names them."""
     if platform == "macos":
         return "vm_stat, df, ps, pmset -g o brew list"
-    return "free, df, ps, sensors, journalctl o dnf list"
+    if distro.family() == "fedora":
+        return "free, df, ps, sensors, journalctl o dnf list"
+    return "free, df, ps, sensors o journalctl"
+
+
+def _linux_terminal() -> str | None:
+    """The title of the terminal the login opens here; None if we know none of those installed."""
+    from claude_panel.system import terminal  # it reads CLAUDE_HOME from this module
+
+    name = terminal.find()
+    return terminal.title(name) if name else None
+
+
+def login_manual() -> str:
+    """Linux without a known terminal: what to type, so that the login still lands in Estrela's folder."""
+    from claude_panel.system import terminal
+
+    return (
+        f"No encontré una terminal que sepa abrir. Abre una y escribe: {terminal.manual_login(CLAUDE_BIN)} — "
+        "Cuando termines, abre Ajustes y el chat se conecta."
+    )
 
 
 def login_help(platform: str) -> str:
     """What the login card explains before opening the terminal."""
+    intro = "El chat usa tu cuenta de Claude, con un inicio de sesión propio de Estrela."
     if platform == "macos":
-        return (
-            "El chat usa tu cuenta de Claude, con un inicio de sesión propio de Estrela. Se abrirá Terminal y luego el "
-            "navegador para entrar con tu cuenta; cuando termines, el chat se conecta solo."
-        )
-    return (
-        "El chat usa tu cuenta de Claude, con un inicio de sesión propio de Estrela. Se abrirá Konsole y luego el "
-        "navegador para entrar con tu cuenta; al cerrar Konsole el chat se conecta solo."
-    )
+        name, after = "Terminal", "cuando termines, el chat se conecta solo."
+    else:
+        name = _linux_terminal()
+        if name is None:
+            return f"{intro} {login_manual()}"
+        after = f"al cerrar {name} el chat se conecta solo."
+    return f"{intro} Se abrirá {name} y luego el navegador para entrar con tu cuenta; {after}"
 
 
 def login_waiting(platform: str) -> str:
-    terminal = "Terminal" if platform == "macos" else "Konsole"
-    return f"Esperando a que termines en {terminal}…"
+    name = "Terminal" if platform == "macos" else _linux_terminal()
+    return f"Esperando a que termines en {name or 'tu terminal'}…"
 
 
 LOGIN_HELP = login_help(PLATFORM)
@@ -155,16 +176,21 @@ THUMBNAIL_SIDE = 160
 def system_prompt_append(platform: str) -> str:
     """What the assistant must know about where it runs: the desktop and how to get root."""
     if platform == "macos":
-        desktop = "de macOS"
+        where = f"de macOS de {USER_NAME}"
         root = (
             "`osascript -e 'do shell script \"<comando>\" with administrator privileges'` "
             "(macOS pide la contraseña en una ventana)"
         )
     else:
-        desktop = "KDE"
-        root = "`pkexec <comando>` (KDE pide la contraseña en una ventana)"
+        kind, family = desktop.detect(), distro.family()
+        name = "KDE" if kind == desktop.KDE else desktop.label(kind)  # "" for a desktop we do not know
+        where = f"{name} de {USER_NAME}" if name else f"de {USER_NAME}"
+        if not (kind == desktop.KDE and family == "fedora") and (system := distro.name()):
+            where += f", en {system}"
+        asks = name if kind in (desktop.KDE, desktop.GNOME) else "el sistema"
+        root = f"`pkexec <comando>` ({asks} pide la contraseña en una ventana)"
     return (
-        f"Estás dentro de una ventanita de chat en el escritorio {desktop} de {USER_NAME}. "
+        f"Estás dentro de una ventanita de chat en el escritorio {where}. "
         "La interfaz muestra Markdown sencillo en burbujas estrechas: respuestas cortas, "
         "sin tablas anchas. Responde en español. "
         f"Para comandos que necesitan root usa {root}; "

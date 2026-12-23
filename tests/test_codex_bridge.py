@@ -99,6 +99,7 @@ def test_it_starts_codex_with_its_own_home_config_and_clean_environment(fake, mo
     assert str(config.SESSION_DIR) in toml and "model_providers" not in toml
     assert not rules.exists()  # nothing that would let a command run without asking
     assert fake.received("initialize")[0]["capabilities"] == {"experimentalApi": True}
+    wait_until(lambda: fake.received("initialized"))  # a notification: nothing answers it
     assert fake.received("initialized") == [{}]
 
 

@@ -5,6 +5,7 @@ import platform as python_platform
 from pathlib import Path
 
 from claude_panel import config
+from claude_panel.system import desktop as desktops
 
 OS_RELEASE = Path("/etc/os-release")
 
@@ -24,5 +25,6 @@ def system_name(
         lines = []
     values = {key: value.strip('"') for key, _, value in (line.partition("=") for line in lines)}
     name = f"{values.get('NAME', 'Linux').removesuffix(' Linux')} {values.get('VERSION_ID', '')}".strip()
-    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "") if desktop is None else desktop
-    return f"{name} · KDE Plasma" if "KDE" in desktop else name
+    env = os.environ if desktop is None else {"XDG_CURRENT_DESKTOP": desktop}
+    label = desktops.label(desktops.detect(env))
+    return f"{name} · {label}" if label else name

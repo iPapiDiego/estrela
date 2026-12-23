@@ -5,8 +5,8 @@
 los assets del `.dmg`). El repo de GitHub es `iPapiDiego/estrela` (antes `iPapiDiego/claude-panel`, que redirige: no crees otro con ese nombre). «Claude Panel» solo queda como `LEGACY_APP_NAME` (`system/bundle.py`) para la transición, el nombre del certificado de firma
 y las notas de versiones (las ya publicadas y las que cuentan el cambio de nombre). Si «Claude» nombra la IA o el proveedor, se queda.
 
-Ventana de chat con Claude para la barra superior de KDE Plasma 6 (Fedora, Wayland) y la barra de
-menús de macOS.
+Ventana de chat con Claude para Linux (Fedora, Debian/Ubuntu, Arch y openSUSE; KDE Plasma, GNOME, Hyprland u otro) y la
+barra de menús de macOS.
 Python 3.12+, PySide6 (Qt 6) y Claude Agent SDK. Documentación en `docs/`. Mejoras pendientes en `ROADMAP.md`.
 
 > **ANTES DE CUALQUIER OTRA COSA: usa el grafo de código (codebase-memory-mcp).**
@@ -38,7 +38,8 @@ cat "$XDG_RUNTIME_DIR/claude-panel.log"            # salida y errores de la app
 ```
 
 Venv: `uv venv --system-site-packages venv`, luego `uv pip install -e . ruff pytest pytest-timeout pytest-xdist`.
-PySide6 viene de Fedora (`python3-pyside6`), no del venv.
+En Fedora, PySide6 viene del sistema (`python3-pyside6`); en el resto, de PyPI dentro del venv
+(`uv pip install pyside6`).
 
 **Pruebas y tiempo:** ninguna prueba puede depender de lo rápida que sea la máquina. Si comprueba que un temporizador corto
 **aún no** ha disparado, que controle ella cuándo corre (`timer.setInterval(60_000)` y `timer.start(0)`); para esperar, `wait_for`
@@ -125,14 +126,24 @@ queda lo que no se puede romper.
   macOS empaquetada); `login_item` importa `config` solo dentro de las funciones.
 - Empaquetada (`config.FROZEN`): nunca asumas que `config.ROOT` es el repo ni que hay `.git`; lo que solo existe empaquetado
   cuelga de `if config.APP_BUNDLE`. La versión sale solo de `pyproject.toml`.
-- `scripts/`: instaladores (`dispatch.sh` en bash 3.2), `.dmg` y `toggle.sh` (solo Linux, KWin).
+- `scripts/`: instaladores (`dispatch.sh` en bash 3.2), `.dmg`, `toggle.sh` (solo Linux) y `linux_desktop.py` (GNOME y
+  Hyprland). `gnome-extension/`: la extensión de GNOME.
 
 ## Reglas
 
-- **Linux y macOS, siempre los dos:** todo cambio tiene que funcionar en Linux (Fedora, KDE Plasma, Wayland) y en macOS, y
-  probarse en los dos sistemas con la app real. Las pruebas y el CI no bastan: simulan la plataforma y no ven ni el aspecto ni lo
+- **Linux y macOS, siempre los dos:** todo cambio tiene que funcionar en Linux (las familias Fedora, Debian/Ubuntu, Arch y
+  openSUSE, con KDE, GNOME, Hyprland y otros escritorios) y en macOS, y probarse en los dos sistemas con la app real. Las pruebas y el CI no bastan: simulan la plataforma y no ven ni el aspecto ni lo
   que hace KWin o AppKit. Si desde aquí no se puede probar en uno, dilo claramente, explica qué hay que mirar allí y no des el
   cambio por terminado hasta que esté probado.
+- **Escritorios de Linux** (detalle en `docs/arquitectura.md`, «Linux: distros y escritorios»):
+  - El escritorio se detecta en **un solo sitio**, `system/desktop.py`: nadie más de la app mira `XDG_CURRENT_DESKTOP`
+    (`dispatch.sh` y `toggle.sh` llevan la misma tabla en bash).
+  - **KDE no cambia:** mismos scripts, hilos y plazos.
+  - **A Hyprland solo llegan direcciones validadas (`^0x[0-9a-f]+$`), enteros y plantillas fijas**, nunca títulos, clases
+    ni nombres (un `dispatch` puede ejecutar Lua).
+  - **La extensión de GNOME** solo atiende al dueño de `io.github.claudepanel` y no expone captura, teclado ni ejecución.
+  - `core/` no importa `system/window_backend.py` al cargar (trae widgets): solo dentro de la función.
+  - **El instalador nunca ejecuta `sudo` ni un gestor de paquetes:** imprime la orden.
 - **El rendimiento es prioridad:** ningún cambio puede empeorar la RAM, la CPU ni la GPU, en reposo, trabajando u oculta.
   Antes de elegir una solución, piensa en su coste; si toca pintado, animación, maquetado, timers, hilos, procesos o algo que
   crezca con el chat, mide antes y después (también con un chat largo) y da los números. Si algo cuesta más, dilo antes de

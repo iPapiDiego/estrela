@@ -25,7 +25,7 @@ description: Ordenar carpetas y archivos (Descargas, Documentos, Imágenes) - cl
 - Ignora `~/GoogleDrive` y cualquier montaje de nube o red (en macOS también `~/Library/CloudStorage` y `~/Library/Mobile Documents`), salvo que el usuario pida ordenar justo esa carpeta.
 
 ## Herramientas
-La tabla es para Linux (Fedora); mira abajo lo que cambia en macOS.
+La tabla es para Linux; mira abajo lo que cambia en macOS. Los nombres de paquete pueden variar entre distros.
 
 | Tarea | Comando |
 |---|---|

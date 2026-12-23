@@ -6,7 +6,8 @@
 flowchart TB
     subgraph scripts["Cómo se abre"]
         toggle["Linux: scripts/toggle.sh"] -->|lanza| app
-        toggle -->|coloca / minimiza| kwin[(KWin)]
+        toggle -->|"KDE: coloca / minimiza"| kwin[(KWin)]
+        toggle -->|"resto de Linux: D-Bus"| app
         mac["macOS: Estrela.app (icono, atajo, LaunchAgent)"] -->|lanza| app
     end
     subgraph pkg["src/claude_panel"]
@@ -53,8 +54,9 @@ contado con `ClaudeBridge` y en GPT cambia como dice [Motor Codex](#motor-codex-
 
 Las herramientas propias (`core/tools_server.py`) son un servidor MCP **dentro de la app**: sus funciones se
 ejecutan en ese mismo hilo de asyncio, no en el de Qt. Por eso no tocan widgets, usan `QImage` (reentrante) y
-nunca `QPixmap`, lanzan `screencapture`, `spectacle` y `osascript` como subprocesos de asyncio con tiempo
-límite, y en Linux leen con un candado la ventana activa que escribe el hilo de Qt (D-Bus).
+nunca `QPixmap`, lanzan `screencapture`, `spectacle`, `grim` y `osascript` como subprocesos de asyncio con tiempo
+límite, y en Linux leen con un candado la ventana activa que escribe el hilo de Qt (KDE y GNOME por D-Bus; Hyprland
+por sus sockets).
 
 Un mensaje enviado puede tardar en salir (el contexto del modo acompañar, hasta 1,5 s; conectar, más). Si
 entretanto se cambia de conversación (`new_session` o `resume`), `ClaudeBridge._turn` lo **descarta** sin emitir
@@ -75,7 +77,7 @@ Conectar, reconectar y suspender (`_connect_alone`, `_reconnect`, `_suspend`) va
 (`ClaudeBridge._connections`); un cliente que termina de conectar para un chat o un proveedor que ya se dejó se desconecta.
 
 **Capturas sin el panel.** `tools_server._picture` rodea la captura con `PanelCover.hide(region)` y `show()` (el bridge
-es el `PanelCover`) cuando `capture.panel_may_cover` lo pide: Linux siempre (Spectacle toma toda la pantalla) y macOS
+es el `PanelCover`) cuando `capture.panel_may_cover` lo pide: Linux siempre (el panel puede salir en la captura) y macOS
 con `scope=screen`; `screencapture -l` toma una ventana sola. `hide` emite `capture_privacy(True, region)` (en cola hacia la
 GUI) y espera con tiempo máximo a `panel_hidden`; `show` se llama siempre, aunque la captura falle. La GUI es
 `ui/capture_cover.py`.
@@ -120,7 +122,7 @@ sequenceDiagram
   y no hay una respuesta en curso (si lo está, espera otros 10 min). Al **cerrar** la app el chat solo queda pendiente en
   `memoria.json` (no se llama al modelo mientras se apaga); el siguiente arranque repasa los pendientes a los 5 s.
 - La parte de Python (Qt + SDK, ~130 MB) sigue viva mientras la app existe. Con icono en la bandeja o en la barra de
-  menús, la ✕ solo oculta (macOS) o minimiza (Linux); solo «Salir» lo libera todo (ver «Barra de menús»). Sin icono, la ✕
+  menús, la ✕ solo oculta (macOS y GNOME, Hyprland u otros) o minimiza (KDE); solo «Salir» lo libera todo (ver «Barra de menús»). Sin icono, la ✕
   cierra la app.
 
 ## Memoria automática del usuario
@@ -335,7 +337,7 @@ flowchart LR
   «Reducir movimiento», al capturar (`start_capture`, `CaptureCover`), al salir, sin icono en la barra, con la ventana oculta o minimizada
   y si la foto falla. Pedir la ventana otra vez durante el vuelo lo cancela y la deja entera. Medido en macOS (Retina, ventana de 444×624
   a 120 Hz): foto de unos 5 ms y 2 a 3,5 ms por fotograma; en una de 600×900, unos 3 ms de mediana con picos de 6.
-  **En Linux no hay vuelo: la ventana se minimiza al instante y KDE anima.** En Wayland, Qt pide minimizar y lo olvida enseguida
+  **En Linux no hay vuelo: en KDE la ventana se minimiza al instante y KDE anima; en el resto se oculta con `hide()`.** En Wayland, Qt pide minimizar y lo olvida enseguida
   (`qwaylandxdgshell.cpp`: `set_minimized()` y `handleWindowStatesChanged(states & ~Qt::WindowMinimized)`), así que `isMinimized()` es
   `False` tras `showMinimized()`, la app no se entera cuando KWin minimiza o restaura (Meta+C) y no puede restaurarse sola. Por eso
   `_hide_now` apunta `_hidden_by_us` (lo quitan `show_window` y la activación de la ventana) y, con esa marca, `toggle_window` nunca la da
@@ -758,21 +760,22 @@ Las herramientas propias de lectura y de crear skills siguen la misma regla: `co
 **espera**. Solo `answer_permission` lo resuelve. `_restart()` (nuevo chat, cambio de
 esfuerzo o retomar una conversación) deniega lo que quedara pendiente.
 
-## Servicios del sistema en macOS
+## Servicios del sistema
 
-La interfaz de `system/` es la misma; cada módulo elige según `config.PLATFORM`. Solo Linux: `window_dbus.py`. Solo macOS:
+La interfaz de `system/` es la misma; cada módulo elige según `config.PLATFORM` y, en Linux, según el escritorio
+([Linux: distros y escritorios](#linux-distros-y-escritorios)). Solo Linux: `window_dbus.py`. Solo macOS:
 `macos.py` (Objective-C con `ctypes`) y `single_instance.py`. Las acciones en otras apps (`desktop_actions.py`) van con un
-`osascript` por acción en macOS y con `ydotool`, `wl-copy` y KWin en Linux.
+`osascript` por acción en macOS y con `ydotool`, `wl-copy` y el backend del escritorio en Linux.
 
 | Servicio | Linux | macOS |
 |---|---|---|
-| Captura de zona | `spectacle -b -n -r` | `screencapture -i -x` (necesita permiso de «Grabación de pantalla») |
-| Ventana activa (`active_window.py`) | Script residente de KWin `claude-panel-watch` (`kwin_watch.py`) que avisa por D-Bus (`SetActiveWindow`) | `CGWindowListCopyWindowInfo` con `ctypes`; carpeta o URL con `osascript` |
-| Captura sin preguntar (`capture.grab`) | `spectacle -b -n -f` y recorte de la ventana (la ventana de Estrela se aparta antes: `ui/capture_cover.py`) | `screencapture -l` (la ventana) o `-m` (la pantalla principal) |
+| Captura de zona | KDE: `spectacle -b -n -r`; Hyprland: `slurp` y `grim -g`; GNOME y otros: portal | `screencapture -i -x` (necesita permiso de «Grabación de pantalla») |
+| Ventana activa (`active_window.py`) | KDE: script residente de KWin `claude-panel-watch`; GNOME: la extensión (las dos avisan por D-Bus, `SetActiveWindow`); Hyprland: sus sockets; otros: no se sabe | `CGWindowListCopyWindowInfo` con `ctypes`; carpeta o URL con `osascript` |
+| Captura sin preguntar (`capture.grab`) | KDE: `spectacle -b -n -f` y recorte de la ventana; Hyprland: `grim` con el rectángulo; GNOME y otros: portal y recorte (la ventana de Estrela se aparta antes: `ui/capture_cover.py`) | `screencapture -l` (la ventana) o `-m` (la pantalla principal) |
 | Notificación | `notify-send` con «Abrir» | La del icono de la barra de menús (clic: abre la ventana); si macOS no la presenta o no hay `.app`, `osascript` (los textos van como argumentos, `on run argv`) |
-| Iniciar sesión | Konsole, que hereda `CLAUDE_CONFIG_DIR`; la app espera a que se cierre | Terminal.app con un `.command` en una carpeta temporal privada, que exporta `CLAUDE_CONFIG_DIR` (Terminal no hereda el entorno de la app); la app consulta `claude auth status` cada 3 s (máximo 5 min) |
-| Abrir / ocultar | Icono de la bandeja del sistema (minimiza; vuelve con un script de KWin, `kwin_watch.show_script`) y `toggle.sh` (Meta+C: pid + KWin, que minimiza o trae la ventana sin pasar por la app) | Icono de la barra de menús; una segunda ejecución alterna la primera |
-| Posición de la ventana | D-Bus + KWin | La app la coloca y la guarda (`window_size.place`) |
+| Iniciar sesión | La terminal del escritorio y luego las demás conocidas (`system/terminal.py`), con `CLAUDE_CONFIG_DIR` de Estrela; la app espera a que se cierre (con `kgx`, vigila la sesión) | Terminal.app con un `.command` en una carpeta temporal privada, que exporta `CLAUDE_CONFIG_DIR` (Terminal no hereda el entorno de la app); la app consulta `claude auth status` cada 3 s (máximo 5 min) |
+| Abrir / ocultar | KDE: bandeja (minimiza; vuelve con `kwin_watch.show_script`) y `toggle.sh` (Meta+C: pid + KWin, sin pasar por la app). Resto: `hide()` / `show()` y el backend; `toggle.sh` lo pide por D-Bus | Icono de la barra de menús; una segunda ejecución alterna la primera |
+| Posición de la ventana | KDE: D-Bus + KWin; GNOME: la extensión; Hyprland: sus sockets; otros en X11: la app; en Wayland sin backend, no se coloca | La app la coloca y la guarda (`window_size.place`) |
 | Carpetas lentas | `/proc/self/mounts` | `mount`, `~/Library/CloudStorage/*` y `~/Library/Mobile Documents` |
 
 El login de macOS termina cuando aparece la sesión (o cambia la cuenta, en «Cambiar de cuenta»), cuando
@@ -832,6 +835,98 @@ acaba el comando de Terminal (deja un archivo `done`) o a los 5 minutos.
   `macos.on_reopen` sustituye su respuesta. Como activa la app antes de avisar, `MainWindow.reopen` solo
   oculta una ventana que ya tenía el foco de antes.
 
+## Linux: distros y escritorios
+
+**Familias:** Fedora, Debian/Ubuntu, Arch, openSUSE y derivadas con systemd (`system/distro.py`, `family` por `ID` e
+`ID_LIKE`). **Escritorios:** KDE Plasma 6, GNOME 45 a 51, Hyprland y «otro».
+
+> Nada de esto se ha probado en un Linux real: las pruebas usan dobles (Hyprland con sockets falsos, la extensión con
+> `node`, el instalador con un `HOME` temporal y programas falsos). Lo que hay que mirar está en el [ROADMAP](../ROADMAP.md).
+
+### Detección: un solo sitio
+
+`system/desktop.py:detect(env)` es la única función de la app que mira `XDG_CURRENT_DESKTOP`: `kde`, `gnome`, `hyprland` u
+`other`. Mira, en orden, los nombres de `XDG_CURRENT_DESKTOP`, `KDE_FULL_SESSION=true` (un KDE sin esa variable) y
+`HYPRLAND_INSTANCE_SIGNATURE`. Plasma 5 (`KDE_SESSION_VERSION=5`) cuenta como «otro»: lo de KDE usa cosas de Plasma 6.
+`dispatch.sh` y `toggle.sh` llevan la misma tabla en bash.
+
+### Un backend por escritorio
+
+`system/window_backend.py` define lo que la app le pide al escritorio sobre ventanas; la base es la de «otro».
+`backend()` importa solo el módulo del escritorio detectado; macOS no importa ninguno. Trae widgets, así que `core/` no
+puede importarlo al cargar (`desktop_actions` y `tools_server` lo importan dentro de la función). `missing` es lo que se
+muestra en Ajustes › Ver y actuar (`SettingsView.show_desktop_limits`).
+
+| | KDE (`backend_kde.py`) | GNOME (`backend_gnome.py`) | Hyprland (`backend_hyprland.py`) | Otro (base) |
+|---|---|---|---|---|
+| Ocultar | minimiza | `hide()` | `hide()` | `hide()` |
+| Mostrar | script de KWin | `show()` y `ShowOwn` | `show()`, flotar, fijar y enfocar | `show()`; en X11, encima |
+| Colocar | `toggle.sh` y KWin | `PlaceOwn` | petición al compositor | en X11 `move`; en Wayland, no |
+| App de delante | script de KWin | la extensión | eventos del socket | no se sabe |
+| Traer otra app | script de KWin | `Activate` | `focuswindow` | no |
+| Taparse en una captura | opacidad | `CoverOwn` | las dos opacidades | se oculta |
+
+KDE no cambia: mismos scripts, hilos y plazos; `backend_kde.py` solo los envuelve. Fuera de KDE, ocultar es `hide()` (no se
+minimiza) y mostrar es `show()`, así que `--hidden` no muestra la ventana. Con bandeja, la ✕ oculta; sin ella, cierra la app.
+Cerrarla desde el escritorio (Alt+F4, `killactive`) sale de la app, porque el chat ya está apagado. En Wayland sin nadie que la
+suba (otro, o GNOME sin extensión), pedir una ventana visible sin foco la oculta y la vuelve a mostrar para que entre delante.
+
+### GNOME: la extensión
+
+`gnome-extension/estrela@claudepanel.github.io/` (sin interfaz; versiones declaradas 45 a 51). El instalador la copia a
+`~/.local/share/gnome-shell/extensions/`, la activa y crea el atajo. **Hay que cerrar sesión una vez**: el Shell solo carga la
+lista al arrancar.
+
+- D-Bus: nombre `org.gnome.Shell`, ruta `/io/github/claudepanel/Shell`, interfaz `io.github.claudepanel.Shell`.
+  Métodos: `Version() → u`, `ShowOwn()`, `HideOwn()`, `CoverOwn(b)`, `PlaceOwn(b, i, i)`, `Activate(s) → b`. Hacia la app:
+  `SetActiveWindow(s)`, `SetPanelGeometry(s)` y `SavePosition(s)` de `io.github.claudepanel.Window`, con el mismo JSON que KWin.
+- **Límites:** solo atiende al dueño del nombre `io.github.claudepanel` y solo vigila mientras ese nombre tiene dueño. No
+  expone captura, teclado ni ejecución de nada. El control del nombre no autentica el programa: con Estrela cerrada, cualquier
+  proceso del usuario podría tomarlo.
+- Al bloquear la pantalla GNOME desactiva las extensiones; al volver, la ventana abierta vuelve a quedar encima sin moverse.
+- Sin la extensión activa, GNOME se comporta como «otro» y Ajustes lo dice.
+
+### Hyprland
+
+`$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock` (peticiones, cada una con plazo) y `.socket2.sock`
+(eventos, sin sondeos). La sintaxis sale de `j/status` (`configProvider`); si no responde, de `j/version`: 0.57 o más es Lua.
+**A Hyprland solo llegan direcciones `^0x[0-9a-f]+$`, enteros y plantillas fijas**: un `dispatch` puede ejecutar Lua, así que
+nunca van títulos, clases ni nombres. El `pin` de la sintaxis antigua conmuta, por eso se lee antes `pinned`. Si no se
+puede tapar con las dos opacidades (`opacity` y `opacity_inactive`), la ventana se oculta.
+
+El instalador (`scripts/linux_desktop.py`) escribe `estrela.lua` o `estrela.conf` (regla de ventana flotante, atajo y
+una línea de arranque `toggle.sh autostart`) y añade una línea que lo carga (`pcall(require, "estrela")` o `source =`),
+con copia `.bak-estrela`. Si no puede saber qué configuración lee Hyprland, no toca nada y dice qué añadir.
+
+### Atajos
+
+GNOME e Hyprland: Super+C; si está ocupado (en Hyprland de fábrica cierra la ventana), Super+Shift+C si está libre; si no,
+no se pisa nada y se explica. Una tecla que el usuario cambió se respeta al reinstalar. En «otro», el instalador da la orden
+para que la creen en su escritorio.
+
+### Capturas
+
+KDE usa Spectacle como siempre. Hyprland: `slurp` y `grim -g`, con argumentos, nunca por el shell. GNOME y otros: el
+portal `org.freedesktop.portal.Screenshot` (`system/portal.py`: `Registry.Register` y `Screenshot` por la misma conexión;
+si el portal no conoce `Register`, se ignora). Se lee solo un `file://` local y **se borra**; si la respuesta no es 0, no
+hay captura; una respuesta que llega cuando nadie la espera también se borra. Sin la geometría de la ventana activa no se
+captura «la ventana»: nunca se sustituye por la pantalla entera.
+
+### Iniciar sesión, escribir en otras apps y arranque
+
+- **Login** (`system/terminal.py`): la terminal del escritorio y luego las demás conocidas. Las que entregan la orden a un
+  proceso ya abierto reciben la carpeta de Estrela en la orden; `kgx` no espera a que termine, así que la app vigila la sesión
+  como en macOS. Sin ninguna terminal, la app dice qué escribir.
+- **Activar** (`desktop_actions.ACTIVATE_SCRIPT`, con `pkexec`): instala lo que falte con `dnf`, `apt-get`, `pacman` o
+  `zypper`, de una lista fija. En una imagen atómica no instala: dice el `rpm-ostree install`. Con `ydotool` 0.1.x (sin
+  `--socket-path`) o sin paquete, sale con un código propio y no deja el servicio; el resto de la app sigue.
+- **`toggle.sh`:** la rama de KDE es la de siempre. Fuera de KDE pide `Command` por D-Bus con `busctl` (`toggle`,
+  `new-chat`, `settings`, `quit`); si la app está viva y no responde en 5 s, sale 1 sin abrir otra. Comprobar y lanzar va
+  bajo `flock` (`XDG_RUNTIME_DIR/claude-panel.lock`), para que dos arranques a la vez no abran dos; `autostart` no hace nada
+  si la casilla está apagada.
+- **CI:** el trabajo `distros` de `.github/workflows/ci.yml` instala y arranca sin pantalla en contenedores de Fedora, Debian,
+  Ubuntu, Arch y Tumbleweed. No prueba ningún escritorio real.
+
 ## App empaquetada (.dmg)
 
 La app de macOS también se reparte como `.dmg` sin firma de Apple (ni notarización; firmado con un certificado propio, ver más abajo): `scripts/build-dmg.sh` en local y
@@ -874,9 +969,10 @@ Apple silicon. Por qué PyInstaller y qué se descartó: [decisiones](decisiones
   `login_item` importa `config` solo dentro de las funciones. Por defecto
   **desactivado** en Linux (nadie crea la entrada salvo el usuario; `scripts/install/linux.sh` solo apunta una ya existente a la
   ruta nueva, sin activarla, y `uninstall/linux.sh` la borra); en la app empaquetada de macOS lo activa `first_run`. Linux:
-  `~/.config/autostart/claude-panel.desktop` con `Exec=<repo>/scripts/toggle.sh hidden`, que arranca la app como Meta+C (script de
-  KWin y archivo de pid incluidos, para que luego Meta+C la encuentre) con `--hidden` y no hace nada si ya corre. `--hidden` en Linux
-  deja la ventana minimizada. macOS desde el repo: el LaunchAgent abre la `~/Applications/Estrela.app` del instalador; sin una
+  `~/.config/autostart/claude-panel.desktop` con `Exec=<repo>/scripts/toggle.sh hidden`, que arranca la app como el atajo (en
+  KDE, con el script de KWin y el archivo de pid, para que luego Meta+C la encuentre) con `--hidden` y no hace nada si ya corre.
+  `--hidden` deja la ventana minimizada en KDE y sin mostrar en el resto. Hyprland no procesa `autostart` sin `uwsm`: su
+  archivo propio lanza `toggle.sh autostart`, que hace algo solo si la casilla está marcada. macOS desde el repo: el LaunchAgent abre la `~/Applications/Estrela.app` del instalador; sin una
   `.app` nuestra la casilla sale apagada y el tooltip dice por qué. Ahí `scripts/install.sh` lo **activa** en una instalación
   nueva (`--no-autostart` lo evita, y al actualizar se respeta lo elegido). **Por probar en un inicio de sesión real** (las pruebas cubren
   el archivo, `toggle.sh hidden` con una app falsa y la ventana, no el arranque de KDE).
@@ -952,13 +1048,20 @@ scripts/install/{linux,macos}.sh     + install/mac_setup.py
 scripts/uninstall/{linux,macos}.sh
 ```
 
-- **Despachador:** `uname -s`. En Linux exige además Fedora (`ID` o `ID_LIKE` de `/etc/os-release`) y
-  `plasmashell`; si no, explica qué falta y no toca nada (`--force` lo intenta). Valida las opciones de cada
-  sistema. Debe funcionar con el bash 3.2 de macOS: lo que necesita bash 4 está en `install/linux.sh`, que ese
+- **Despachador:** `uname -s`. En Linux reconoce la familia por `ID` o `ID_LIKE` de `/etc/os-release` (fedora, debian, arch,
+  suse); NixOS, Alpine, Devuan, Artix y lo que no sea ninguna no toca nada (`--force` lo intenta). Dice el escritorio que
+  detecta, con la misma tabla que `system/desktop.py`. Valida las opciones de cada sistema. Debe funcionar con el bash 3.2 de macOS: lo que necesita bash 4 está en `install/linux.sh`, que ese
   bash nunca lee. `CLAUDE_PANEL_OS_RELEASE` cambia la ruta de `os-release`, solo para las pruebas.
-- **Desinstalar en Linux:** cierra la app, borra el lanzador, sus dos iconos, el atajo Meta+C, la regla de KWin
-  (el grupo con `wmclass=claude-panel`, también de `General/Order` y `General/rules`; copia en
-  `kwinrulesrc.bak-claude-uninstall`) y el `venv`. El icono de la barra de Plasma se quita a mano.
+- **Instalar en Linux:** el instalador **nunca ejecuta `sudo` ni un gestor de paquetes**: imprime la orden exacta de la
+  familia (`rpm-ostree install` en las atómicas) y se para. Requisitos: `uv` y Claude Code; en KDE, además `qdbus` de Qt 6,
+  `spectacle` y `kwriteconfig6` (sin este último para antes de crear nada). `grim`, `slurp`, `ydotool` y `wl-clipboard` son
+  opcionales. En Fedora con `python3-pyside6`, el `venv` usa el del sistema; en el resto, y en Fedora sin el paquete,
+  PySide6 de PyPI con un Python 3.12 a 3.14 de `uv`, y dice qué librerías de Qt faltan. Fuera de KDE no toca KWin ni
+  Plasma: instala el lanzador y llama a `scripts/linux_desktop.py` (GNOME o Hyprland).
+- **Desinstalar en Linux:** cierra la app, borra el lanzador, sus dos iconos, el arranque automático, el atajo Meta+C, la
+  regla de KWin (el grupo con `wmclass=claude-panel`, también de `General/Order` y `General/rules`; copia en
+  `kwinrulesrc.bak-claude-uninstall`), lo de GNOME y Hyprland (`linux_desktop.py gnome-remove` / `hypr-remove`) y el
+  `venv`. Decide por lo que hay en disco, no por el escritorio de la sesión. El icono de la barra de Plasma se quita a mano.
 - **Regla de KWin al instalar (Linux):** KWin 6 solo lee las reglas que están en `General/rules` (y `count`); un grupo suelto
   en `kwinrulesrc` no existe para él. El instalador crea el grupo con `wmclass=claude-panel`. Plasma 6.8 guarda la lista en
   `General/Order`: al añadir un id une `rules` y `Order` (una regla que falte se borraría), escribe la lista en `rules`,
@@ -978,7 +1081,9 @@ scripts/uninstall/{linux,macos}.sh
 ## Notas de la sesión
 
 `templates/session-CLAUDE.<sistema>.md` se copia a `SESSION/CLAUDE.md` sustituyendo `{NAME}`, `{SYSTEM}` y
-`{SESSION}` (ruta absoluta de la sesión; con ella el script de RAM pasa sin pedir permiso). En Linux lo hace
+`{SESSION}` (ruta absoluta de la sesión; con ella el script de RAM pasa sin pedir permiso); la de Linux además `{HOW}`,
+`{WHERE}`, `{POLKIT}` y `{SKILLS}`, según el escritorio y la distro. Las notas que ya existen no se tocan, pero el
+prompt de sistema dice la distro y el escritorio reales en cada arranque (`config.system_prompt_append`). En Linux lo hace
 `scripts/install/linux.sh`; en macOS, `scripts/install/mac_setup.py` (que llama `install/macos.sh`). Ninguno pisa una
 nota existente.
 
@@ -1000,7 +1105,7 @@ nombrar el modelo, que puede cambiar a mitad del chat.
   aviso que sale por encima del panel) o las crea Claude con `crear_skill`. Ajustes lista **todas** las propias, también las de
   otro sistema (apuntan «Solo Linux: aquí no se usa» y no se enlazan). `link_skills` enlaza en la sesión las de este sistema que
   no estén apagadas (preferencia `skills_disabled`); con el mismo nombre gana la de serie. Se relinkea al cambiar algo.
-- Skills: `setting_sources=["project"]` carga `SESSION/.claude/skills`, una carpeta que gestiona la app (marcada con `.claude-panel-managed`) con un enlace por skill: las de `templates/skills/common/` y las de `templates/skills/<config.PLATFORM>/` (`linux` o `macos`). Si esa carpeta no tiene la marca, es del usuario y no se toca. No se usa `skills="all"`: el SDK metería `Skill` en `allowed_tools` y se aprobaría sin preguntar.
+- Skills: `setting_sources=["project"]` carga `SESSION/.claude/skills`, una carpeta que gestiona la app (marcada con `.claude-panel-managed`) con un enlace por skill: las de `templates/skills/common/` y las de `templates/skills/<config.PLATFORM>/` (`linux` o `macos`). En Linux, las de `core/workspace.py:SKILL_REQUIRES` (una tabla fija: `kde-plasma`, `gnome`, `hyprland` y los paquetes de cada familia) solo se enlazan con el escritorio o la distro que les toca (`link_skills(..., tags=)`), y Ajustes › Skills solo lista esas de fábrica (misma regla: `builtin_skill_folders` y `skill_tags`); sus nombres siguen reservados en todos. Si esa carpeta no tiene la marca, es del usuario y no se toca. No se usa `skills="all"`: el SDK metería `Skill` en `allowed_tools` y se aprobaría sin preguntar.
 - MCP: la sesión ve los conectores de la cuenta de claude.ai con la que se entró en Estrela. Los de
   `claude mcp add --scope user` son de Claude Code y no se cargan (`setting_sources` sin `user`). Ajustes los lista con
   `get_mcp_status()`.
@@ -1091,6 +1196,7 @@ importar el paquete no hace nada.
 | Último chat de la app (se reabre al arrancar) | `~/.local/state/claude-panel/last_session` (`config.LAST_SESSION_FILE`) |
 | Con qué proveedor es cada chat | `~/.local/state/claude-panel/chat_providers.json` (`config.CHAT_PROVIDERS_FILE`) |
 | Skills propias del usuario | `~/.config/claude-panel/skills/<nombre>/SKILL.md` (`config.USER_SKILLS_DIR`) |
+| Lo que el instalador pone fuera del repo en GNOME y Hyprland | `~/.local/share/gnome-shell/extensions/estrela@claudepanel.github.io/`; `~/.config/hypr/estrela.lua` o `estrela.conf` y una línea en la configuración (copia `.bak-estrela`) |
 | Lo que el panel aprende del usuario | `~/.config/claude-panel/memory/memoria.json` (`config.MEMORY_DIR`): datos, contadores, chats ya repasados y pendientes |
 | Sesión del repaso de memoria (sin historial) | `~/.cache/claude-panel/memory-review/` |
 | SVG para QSS | `~/.cache/claude-panel/` |
@@ -1102,7 +1208,7 @@ importar el paquete no hace nada.
 - Sin marco (`FramelessWindowHint`) y fondo translúcido. La "tarjeta" lleva un margen
   de `SHADOW` px que sirve para la sombra y para redimensionar
   (`startSystemResize`; en macOS, a mano). La cabecera mueve la ventana (`startSystemMove`).
-- Linux: en Wayland una app no puede colocarse sola. `toggle.sh` carga un script KWin
+- Linux (KDE; el resto, en [Linux: distros y escritorios](#linux-distros-y-escritorios)): en Wayland una app no puede colocarse sola. `toggle.sh` carga un script KWin
   residente (`claude-panel-dock`) que, al aparecer la ventana, la pone donde la dejó el
   usuario (`window_pos` en preferencias) o, si no hay posición o ya no cae en ninguna
   pantalla, arriba a la derecha. Al terminar de moverla o estirarla, el script llama por

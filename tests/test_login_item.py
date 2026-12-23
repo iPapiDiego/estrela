@@ -361,7 +361,7 @@ def fake_toggle_repo(tmp: Path) -> tuple[Path, Path, dict]:
         (bin_ / tool).symlink_to(shutil.which(tool))
     run = tmp / "run"
     run.mkdir()
-    env = {"PATH": str(bin_), "XDG_RUNTIME_DIR": str(run), "HOME": str(tmp)}
+    env = {"PATH": str(bin_), "XDG_RUNTIME_DIR": str(run), "HOME": str(tmp), "XDG_CURRENT_DESKTOP": "KDE"}
     return repo, calls, env
 
 

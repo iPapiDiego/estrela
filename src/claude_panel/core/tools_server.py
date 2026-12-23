@@ -7,6 +7,7 @@ it asks by itself (ClaudeBridge.confirm) in every mode, Bypass included. Their h
 asyncio thread. Titles and URLs are chosen by whoever made the window: they are marked as data.
 """
 
+import asyncio
 from collections.abc import Callable
 from typing import Protocol
 
@@ -134,6 +135,14 @@ async def _picture(scope: str, info: WindowInfo | None) -> dict | None:
     return {"type": "image", "data": prepared.data, "mimeType": prepared.media_type}
 
 
+async def _refresh_front() -> None:
+    """Linux: where the window in front is now (not every desktop reports a move), before capturing it."""
+    if config.PLATFORM == "linux":
+        from claude_panel.system import window_backend  # it brings widgets: core/ never imports them
+
+        await asyncio.to_thread(window_backend.backend().refresh_front)
+
+
 async def look_at_screen(args: dict) -> dict:
     global _asked_access
     if _sees_images is not None and not _sees_images():  # before anything: not even the system permission is asked
@@ -144,6 +153,7 @@ async def look_at_screen(args: dict) -> dict:
             _asked_access = True
             active_window.request_screen_access()
         return _error(SCREEN_PERMISSION_HELP)
+    await _refresh_front()
     info = active_window.frontmost_window()
     if info is None and scope == "window":
         return _error(f"{_NO_WINDOW} No he capturado nada.")
@@ -213,6 +223,7 @@ async def whatsapp_send(args: dict) -> dict:
     content = [_text(outcome.text)]
     # the window after the action, so that Claude checks it without another call; never to a model without vision
     if (_sees_images is None or _sees_images()) and active_window.screen_access():
+        await _refresh_front()
         info = active_window.frontmost_window()
         picture = await _picture("window", info) if info else None
         if picture:

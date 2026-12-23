@@ -31,7 +31,7 @@ description: Modificar un documento que el usuario tiene abierto en una app (Wor
 - Apps sin diccionario de AppleScript (WordCraft, por ejemplo) se manejan igual: con `type_text` y `press_keys`.
 - Los atajos usan `cmd`; `ctrl` es la tecla Control de verdad.
 
-## En Linux (Fedora, KDE)
+## En Linux
 - Escribir y pulsar teclas necesita **ydotool**: el usuario lo activa una vez en Ajustes > Ver y actuar > «Activar» (pide la contraseña con pkexec). Si falta, dile que lo haga.
 - `whatsapp_send` usa **WhatsApp Web** en el navegador y **necesita el teléfono** (`phone`, con código de país): si no lo sabes, pregúntaselo al usuario. La sesión de WhatsApp Web debe estar iniciada.
 - En Wayland no se puede hacer clic ni leer ventanas de otras apps: solo teclas, el portapapeles y las capturas.

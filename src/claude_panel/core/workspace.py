@@ -6,8 +6,10 @@ import os
 import re
 import stat
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
+
+from claude_panel.system import desktop, distro
 
 # Cloud and network filesystems: slow (each stat may hit the network). The assistant
 # ignores them unless the user asks for them explicitly.
@@ -28,6 +30,16 @@ MAC_REMOTE_FS_TYPES = {"smbfs", "nfs", "afpfs", "webdav", "macfuse", "osxfuse"}
 MAC_MOUNT = "/sbin/mount"
 # A .claude/skills folder with this file belongs to the app; without it, to the user.
 MANAGED_MARK = ".claude-panel-managed"
+# Skills of the repo that only make sense on one desktop or distro family: linked only with that tag.
+SKILL_REQUIRES = {
+    "kde-plasma": "kde",
+    "gnome": "gnome",
+    "hyprland": "hyprland",
+    "fedora-paquetes": "fedora",
+    "debian-paquetes": "debian",
+    "arch-paquetes": "arch",
+    "opensuse-paquetes": "suse",
+}
 MCP_FILE = ".mcp.json"
 # Measured with the CLI 2.1.357: it starts no server of a .mcp.json over 2 MiB. Up to the second size a file is read
 # here anyway (another CLI may allow more); past it, nobody knows what is inside.
@@ -119,17 +131,30 @@ def skill_folders(skills_root: Path, platform: str) -> dict[str, Path]:
     return found
 
 
+def skill_tags(platform: str) -> tuple[str, ...]:
+    """The desktop and distro family in use: what SKILL_REQUIRES is matched against. None outside Linux."""
+    return (desktop.detect(), distro.family()) if platform == "linux" else ()
+
+
+def builtin_skill_folders(skills_root: Path, platform: str, tags: Collection[str] = ()) -> dict[str, Path]:
+    """The built-in skills to link here: those of `skill_folders` whose SKILL_REQUIRES tag, if any, is in `tags`."""
+    found = skill_folders(skills_root, platform).items()
+    return {name: folder for name, folder in found if SKILL_REQUIRES.get(name) in (None, *tags)}
+
+
 def link_skills(
     session_dir: Path,
     skills_root: Path,
     platform: str,
     user_root: Path | None = None,
     disabled: Iterable[str] = (),
+    tags: Collection[str] = (),
 ) -> list[str] | None:
     """Keep SESSION/.claude/skills with one link per skill into the repo, so `git pull` updates them.
 
     With `user_root`, the user's own skills for this `platform` (those not in `disabled`) are linked too;
     a built-in skill keeps its name. A skill that was turned off or deleted loses its link on the next call.
+    `tags` says the desktop and distro family in use: a skill of SKILL_REQUIRES is linked only with its tag.
     Returns the linked names, or None if that folder is the user's own (no mark): left alone.
     """
     folder = session_dir / ".claude" / "skills"
@@ -139,7 +164,7 @@ def link_skills(
         return None
     folder.mkdir(parents=True, exist_ok=True)
     (folder / MANAGED_MARK).touch()
-    wanted = skill_folders(skills_root, platform)
+    wanted = builtin_skill_folders(skills_root, platform, tags)
     if user_root is not None:
         from claude_panel.core.skills import user_skill_folders  # skills.py imports this module
 

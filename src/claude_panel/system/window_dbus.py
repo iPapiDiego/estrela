@@ -19,7 +19,7 @@ INTERFACE = "io.github.claudepanel.Window"
 @ClassInfo({"D-Bus Interface": INTERFACE})
 class WindowDBus(QObject):
     position_changed = Signal(str)  # "x,y" as KWin sent it
-    command_requested = Signal(str)  # "new-chat", "settings" or "quit": the KDE icon menu (scripts/toggle.sh)
+    command_requested = Signal(str)  # "toggle" (Super+C outside KDE), "new-chat", "settings", "quit" (toggle.sh)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)

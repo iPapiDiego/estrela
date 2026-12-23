@@ -24,6 +24,8 @@ SCRIPTS = config.ROOT / "scripts"
 FEDORA = 'NAME="Fedora Linux"\nVERSION_ID=43\nID=fedora\n'
 UBUNTU = 'NAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n'
 NOBARA = 'NAME="Nobara Linux"\nVERSION_ID=43\nID=nobara\nID_LIKE="rhel fedora"\n'
+GENTOO = 'NAME="Gentoo"\nID=gentoo\n'  # no family the installer knows
+VOID = 'NAME="Void"\nID=void\n'
 
 
 def copy_scripts(repo: Path) -> None:
@@ -37,6 +39,7 @@ class Computer:
     def __init__(self, tmp: Path):
         self.repo, self.bin = tmp / "repo", tmp / "bin"
         self.release = tmp / "os-release"
+        self.env: dict[str, str] = {}  # the desktop of the session, when a test needs one
         self.bin.mkdir()
         copy_scripts(self.repo)
         for action in ("install", "uninstall"):
@@ -60,7 +63,7 @@ class Computer:
         return self
 
     def run(self, script: str, *args: str) -> subprocess.CompletedProcess:
-        env = {"PATH": str(self.bin), "CLAUDE_PANEL_OS_RELEASE": str(self.release)}
+        env = {"PATH": str(self.bin), "CLAUDE_PANEL_OS_RELEASE": str(self.release), **self.env}
         command = [BASH, str(self.repo / "scripts" / script), *args]
         return subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
 
@@ -101,6 +104,7 @@ def test_on_a_mac(computer, script, args, expected):
     ],
 )
 def test_on_fedora_with_plasma(computer, release, script, args, label, expected):
+    computer.env = {"XDG_CURRENT_DESKTOP": "KDE"}
     out = computer.linux(release).run(script, *args)
     assert out.returncode == 0, out.stdout + out.stderr
     assert out.stdout.splitlines() == [f"Sistema detectado: {label} · KDE Plasma", expected]
@@ -108,14 +112,10 @@ def test_on_fedora_with_plasma(computer, release, script, args, label, expected)
 
 
 @pytest.mark.parametrize("script", ["install.sh", "uninstall.sh"])
-@pytest.mark.parametrize(
-    ("release", "plasma", "missing"),
-    [(UBUNTU, True, "no es Fedora"), (FEDORA, False, "plasmashell"), ("", False, "no es Fedora")],
-)
-def test_another_linux_touches_nothing(computer, script, release, plasma, missing):
-    out = computer.linux(release, plasma).run(script)
+@pytest.mark.parametrize("release", [GENTOO, VOID, ""], ids=["gentoo", "void", "vacio"])
+def test_another_linux_touches_nothing(computer, script, release):
+    out = computer.linux(release, plasma=False).run(script)
     assert out.returncode == 1 and not ran(out), out.stdout + out.stderr
-    assert "Fedora y KDE Plasma 6" in out.stdout and missing in out.stdout
     assert f"scripts/{script} --force" in out.stdout
 
 
@@ -134,7 +134,7 @@ def test_a_system_without_os_release(computer):
     ],
 )
 def test_force_tries_anyway(computer, script, args, expected):
-    out = computer.linux(UBUNTU, plasma=False).run(script, *args)
+    out = computer.linux(GENTOO, plasma=False).run(script, *args)
     assert out.returncode == 0 and ran(out) == [expected], out.stdout + out.stderr
     assert "--force" in out.stdout and "puede fallar" in out.stdout
 
@@ -171,7 +171,8 @@ def test_an_option_of_the_other_system_is_an_error(computer, system, script, opt
 def test_help_shows_the_options_of_both_systems(computer, flag, script, options):
     out = computer.linux(UBUNTU, plasma=False).run(script, flag)
     assert out.returncode == 0 and not ran(out), out.stdout + out.stderr
-    assert f"Uso: scripts/{script}" in out.stdout and "macOS" in out.stdout and "Fedora" in out.stdout
+    assert f"Uso: scripts/{script}" in out.stdout and "macOS" in out.stdout and "Linux" in out.stdout
+    assert "En Fedora con KDE Plasma:" not in out.stdout  # Linux is no longer only that
     for option in options:
         assert option in out.stdout
 
@@ -203,10 +204,16 @@ def test_the_linux_installer_finds_the_repository_from_its_folder(tmp_path):
     repo, bin_, log = tmp_path / "repo", tmp_path / "bin", tmp_path / "calls.log"
     copy_scripts(repo)
     bin_.mkdir()
-    for tool in ("python3", "qdbus-qt6", "spectacle", "claude"):
+    for tool in ("python3", "qdbus-qt6", "spectacle", "kwriteconfig6", "kreadconfig6", "claude"):  # Plasma 6 (G3)
         program(bin_ / tool, "exit 0")
     program(bin_ / "uv", f'echo "uv $*" >> "{log}"\nexit 1')  # stop at the first thing it installs
-    env = {"HOME": str(tmp_path), "PATH": f"{bin_}:/usr/bin:/bin"}
+    (tmp_path / "os-release").write_text(FEDORA)  # Fedora with python3-pyside6: the system's one is used
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": f"{bin_}:/usr/bin:/bin",
+        "CLAUDE_PANEL_OS_RELEASE": str(tmp_path / "os-release"),
+        "XDG_CURRENT_DESKTOP": "KDE",
+    }
     subprocess.run([BASH, repo / "scripts" / "install" / "linux.sh"], env=env, capture_output=True, timeout=30)
     assert log.read_text() == f"uv venv --system-site-packages --quiet {repo.resolve()}/venv\n"
 
@@ -240,8 +247,9 @@ def test_the_installer_goes_on_without_a_graphics_card(tmp_path, lspci, gpu):
     for real, fake in (("/etc/os-release", release), ("/proc/cpuinfo", cpu), ("/proc/meminfo", memory)):
         section = section.replace(real, str(fake))
     done = subprocess.run(
-        [BASH, "-c", "set -euo pipefail\n" + section + 'echo "$SYSTEM"'],
-        env={"PATH": str(tmp_path / "bin")},
+        # no -u: the section may use what the lines above it set (the desktop), which this piece leaves out
+        [BASH, "-c", "set -eo pipefail\n" + section + 'echo "$SYSTEM"'],
+        env={"PATH": str(tmp_path / "bin"), "XDG_CURRENT_DESKTOP": "KDE"},
         capture_output=True,
         text=True,
     )

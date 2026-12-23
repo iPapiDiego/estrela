@@ -17,8 +17,10 @@ from claude_panel import config
 from claude_panel.config import CLAUDE_BIN
 from claude_panel.core.account import AccountStatus, parse_status
 from claude_panel.core.claude_home import CONFIG_VAR, STORAGE_VAR, TOKEN_VAR
+from claude_panel.system import terminal
 
-# macOS: `open` returns at once, so the app watches the login instead of waiting for the terminal.
+# macOS: `open` returns at once, so the app watches the login instead of waiting for the terminal. So does Linux
+# with a terminal that does not wait (GNOME Console).
 OPEN = "/usr/bin/open"
 POLL_MS = 3000
 LOGIN_TIMEOUT_MS = 5 * 60 * 1000
@@ -42,12 +44,13 @@ def login_script(claude: Path, folder: Path) -> str:
 class ClaudeAuth(QObject):
     status_ready = Signal(object)  # AccountStatus
     login_finished = Signal()
+    login_unavailable = Signal(str)  # Linux without a terminal we know: what the user has to type
     logout_finished = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._procs: dict[QProcess, Callable[[QProcess], None]] = {}  # running -> what to do after
-        self._login_folder: Path | None = None  # set while a macOS login is being watched
+        self._login_folder: Path | None = None  # set while a login is being watched
         self._login_before = AccountStatus(False)
         self._login_deadline = 0.0
         self._poll = QTimer(self)
@@ -70,36 +73,52 @@ class ClaudeAuth(QObject):
         if config.PLATFORM == "macos":
             self._login_in_terminal()
             return
-        # --separate: wait for Konsole to close
-        self._run(
-            "konsole", ["--separate", "-e", str(CLAUDE_BIN), "auth", "login"], lambda _p: self.login_finished.emit()
-        )
+        command = terminal.login_command(CLAUDE_BIN)
+        if command is None:
+            self.login_unavailable.emit(config.login_manual())
+            return
+        if command[0] in terminal.DOES_NOT_WAIT:
+            self._forget_login()  # a second click replaces the first attempt
+            self._watch_login(Path(tempfile.mkdtemp(prefix="claude-panel-login-")), *command)
+            return
+        self._run(*command, lambda _p: self.login_finished.emit())  # each one waits for its window to close
 
     def logout(self) -> None:
         self._run(str(CLAUDE_BIN), ["auth", "logout"], lambda _p: self.logout_finished.emit())
 
-    # ------------------------------------------------------------ macOS login
+    # ------------------------------------------------------------ a login that is watched
     def _login_in_terminal(self) -> None:
         self._forget_login()  # a second click replaces the first attempt
         folder = Path(tempfile.mkdtemp(prefix="claude-panel-login-"))  # private (0700)
         script = folder / "claude-login.command"
         script.write_text(login_script(CLAUDE_BIN, folder))
         script.chmod(0o700)
+        self._watch_login(folder, OPEN, ["-a", "Terminal", str(script)])
+
+    def _watch_login(self, folder: Path, program: str, args: list[str]) -> None:
+        """Run a launcher that may return before the user signs in, and ask `auth status` until someone new is
+        signed in, `done` shows up in `folder` (the macOS script leaves it) or the time is up."""
         self._login_folder = folder
+
+        def watch() -> None:
+            if self._login_folder == folder:
+                self._login_deadline = time.monotonic() + LOGIN_TIMEOUT_MS / 1000
+                self._poll.start(POLL_MS)
 
         def opened(proc: QProcess) -> None:
             if self._login_folder != folder:
                 return
             if proc.error() == QProcess.FailedToStart or proc.exitCode() != 0:
                 self._end_login()
-                return
-            self._login_deadline = time.monotonic() + LOGIN_TIMEOUT_MS / 1000
-            self._poll.start(POLL_MS)
+            elif program == OPEN:
+                watch()
 
         def known(proc: QProcess) -> None:  # who is signed in now: "Cambiar de cuenta" starts logged in
             if self._login_folder == folder:
                 self._login_before = self._read_status(proc)
-                self._run(OPEN, ["-a", "Terminal", str(script)], opened)
+                self._run(program, args, opened)
+                if program != OPEN:  # kgx may stay as long as its window: watch from now
+                    watch()
 
         self._run(str(CLAUDE_BIN), ["auth", "status"], known)
 

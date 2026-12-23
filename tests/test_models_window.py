@@ -4,6 +4,7 @@ are doubles (models_fakes.py).
 The name of each test starts with the criterion it checks (.pipeline/features/modelos-al-dia.md).
 """
 
+import asyncio
 import threading
 
 import pytest
@@ -44,8 +45,16 @@ FACTORY_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 @pytest.fixture
 def cli(monkeypatch):
+    """The fake CLI. It connects only once the window has wired the bridge (`app` sets `wired`): a real CLI takes far
+    longer than that, and this one answering at once would emit a list nobody hears yet on a loaded machine."""
     fake = CLI()
-    monkeypatch.setattr(bridge_mod, "ClaudeSDKClient", fake.client)
+    fake.wired = threading.Event()
+
+    class Client(fake.client):
+        async def connect(self):
+            await asyncio.to_thread(fake.wired.wait, 20)
+
+    monkeypatch.setattr(bridge_mod, "ClaudeSDKClient", Client)
     return fake
 
 
@@ -74,7 +83,10 @@ def app(make_window, cli, codex, net, keychain, monkeypatch, tmp_path):  # noqa:
         ensure = win._ensure_bridge
 
         def recorded():
+            if win._bridge is None:
+                cli.wired.clear()
             bridge = ensure()
+            cli.wired.set()
             if bridge not in bridges:
                 bridges.append(bridge)
             return bridge

@@ -1,4 +1,4 @@
-"""Claude chat window for the KDE Plasma 6 top panel and the macOS menu bar."""
+"""Claude chat window for the Linux desktop (KDE Plasma, GNOME, Hyprland and others) and the macOS menu bar."""
 
 import sys
 

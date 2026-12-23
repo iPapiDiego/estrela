@@ -84,7 +84,10 @@ def test_the_name_of_a_mac():
     ("text", "desktop", "name"),
     [
         ('NAME="Fedora Linux"\nVERSION_ID=43\n', "KDE", "Fedora 43 · KDE Plasma"),
-        ('NAME="Fedora Linux"\nVERSION_ID=43\n', "GNOME", "Fedora 43"),
+        ('NAME="Fedora Linux"\nVERSION_ID=43\n', "GNOME", "Fedora 43 · GNOME"),
+        ('NAME="Ubuntu"\nVERSION_ID="26.04"\n', "ubuntu:GNOME", "Ubuntu 26.04 · GNOME"),
+        ('NAME="Arch Linux"\n', "Hyprland", "Arch · Hyprland"),
+        ('NAME="Fedora Linux"\nVERSION_ID=43\n', "X-Cinnamon", "Fedora 43"),
         ("", "", "Linux"),
     ],
 )

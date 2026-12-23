@@ -48,7 +48,17 @@ from claude_panel.core import (
 from claude_panel.core.account import AccountStatus
 from claude_panel.core.memory import MemoryStore
 from claude_panel.core.usage import Tokens
-from claude_panel.system import active_window, bundle, codex_auth, desktop_actions, kwin_watch, login_item, macos
+from claude_panel.system import (
+    active_window,
+    bundle,
+    codex_auth,
+    desktop,
+    desktop_actions,
+    kwin_watch,  # noqa: F401 - the KDE backend uses it; the tests of KDE patch it here
+    login_item,
+    macos,
+    window_backend,
+)
 from claude_panel.system.capture import RegionCapture
 from claude_panel.system.claude_auth import ClaudeAuth
 from claude_panel.system.notify import notify
@@ -140,7 +150,7 @@ class MainWindow(QWidget):
         self._save_pos_timer.setSingleShot(True)
         self._save_pos_timer.setInterval(SAVE_DELAY_MS)
         self._save_pos_timer.timeout.connect(self._remember_position)
-        self.capture_cover = CaptureCover(self)  # out of the way of the captures Claude takes
+        self.capture_cover = CaptureCover(self, self._saved_position)  # out of the way of the captures Claude takes
         self._closed = False  # the CLI was already stopped
         self._claude_started = False  # no CLI until the window is first shown (see showEvent)
         self._resizing: tuple | None = None  # macOS: (edges, geometry, pointer) while stretching
@@ -228,6 +238,7 @@ class MainWindow(QWidget):
         self.auth = ClaudeAuth(self)
         self.auth.status_ready.connect(self._on_account)
         self.auth.login_finished.connect(self._after_login)
+        self.auth.login_unavailable.connect(self._login_unavailable)
         self.auth.logout_finished.connect(self.auth.check)
         activate = macos.activate_app if config.PLATFORM == "macos" else lambda: None
         self.help = help_actions.Help(self, self.auth, QDesktopServices.openUrl, activate)
@@ -639,14 +650,17 @@ class MainWindow(QWidget):
 
     def show_window(self) -> None:
         self.fly_away.cancel()  # it was leaving: it stays
-        if not self.isVisible() and config.PLATFORM == "macos":
+        was_hidden = not self.isVisible()
+        if was_hidden and config.PLATFORM == "macos":
             self._place()
         self._hidden_by_us = False
-        self.showNormal()
-        # Wayland: an app cannot unminimize nor focus itself, nor tell that KWin minimized it (Meta+C).
-        # So KWin is always asked; on a window already in front it changes nothing.
-        if config.PLATFORM == "linux":
-            kwin_watch.run_once(kwin_watch.show_script(os.getpid()))
+        if config.PLATFORM == "macos":
+            self.showNormal()
+        else:  # what it takes to show and focus a window is the desktop's business (system/window_backend.py)
+            desk = window_backend.backend()
+            desk.show_own(self)
+            if was_hidden:  # one already on screen stays where the user has it
+                desk.place_own(self, self._saved_position())
         self._bring_to_front()
         self.composer.focus()
 
@@ -662,6 +676,8 @@ class MainWindow(QWidget):
             self.show_window()
             return
         in_front = self.isVisible() and not self.isMinimized() and not self._hidden_by_us
+        if config.PLATFORM != "macos":
+            in_front = in_front and not window_backend.backend().is_own_hidden(self)
         if config.PLATFORM == "macos":
             # Shown without the keyboard: focus it, do not hide it. But macOS 27 takes the keyboard
             # away on the click on the icon, before telling us: one lost just now still counts.
@@ -716,14 +732,21 @@ class MainWindow(QWidget):
         return anchor_point(self.frameGeometry(), self.tray.icon.geometry())
 
     def _hide_now(self) -> None:
-        """On Linux it is minimized (the KWin rule keeps it off the taskbar): hidden, scripts/toggle.sh (Meta+C)
-        would not find it."""
+        """On KDE it is minimized (the KWin rule keeps it off the taskbar): hidden, scripts/toggle.sh (Meta+C)
+        would not find it. The other desktops hide it, and toggle.sh asks the app to bring it back."""
         if config.PLATFORM == "macos":
             self.hide()
             macos.hide_app()
         else:
             self._hidden_by_us = True
-            self.showMinimized()
+            self._remember_own_position()
+            window_backend.backend().hide_own(self)
+
+    def _remember_own_position(self) -> None:
+        """Linux: keep where the window is, on the desktops that only say it when asked (KDE's script tells)."""
+        position = window_backend.backend().own_position()
+        if position is not None and list(position) != self.prefs.get("window_pos"):
+            self._save_pref("window_pos", list(position))
 
     def quit_app(self) -> None:
         """«Salir» and Cmd+Q. A downloaded update goes in now, if the user chose that."""
@@ -732,8 +755,10 @@ class MainWindow(QWidget):
         QApplication.quit()
 
     def _run_command(self, name: str) -> None:
-        """Linux: an option of the menu of the icon in the KDE top bar (scripts/toggle.sh)."""
-        if name == "new-chat":
+        """Linux: what scripts/toggle.sh asks: the menu of the icon in the KDE top bar, and Super+C elsewhere."""
+        if name == "toggle":
+            self.toggle_window()
+        elif name == "new-chat":
             self._new_chat_from_menu()
         elif name == "settings":
             self.show_settings()
@@ -748,12 +773,15 @@ class MainWindow(QWidget):
         screens = QGuiApplication.screens()
         areas = [screen.availableGeometry().getRect() for screen in screens]
         pointer = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        saved = self.prefs.get("window_pos")
-        saved = window_size.parse_position(",".join(map(str, saved))) if isinstance(saved, list) else None
+        saved = self._saved_position()
         size, current = (self.width(), self.height()), screens.index(pointer) if pointer in screens else 0
         self._placed = window_size.place(saved, size, areas, current)
         self._docked = self._placed == window_size.place(None, size, areas, current)
         self.move(*self._placed)
+
+    def _saved_position(self) -> tuple[int, int] | None:
+        saved = self.prefs.get("window_pos")
+        return window_size.parse_position(",".join(map(str, saved))) if isinstance(saved, list) else None
 
     def _remember_position(self) -> None:
         """macOS: keep where the user dragged the window (not where the app put it)."""
@@ -1304,7 +1332,9 @@ class MainWindow(QWidget):
         if config.PLATFORM == "macos":
             self.settings.show_screen_access(active_window.screen_access())
             self.settings.show_accessibility(desktop_actions.accessibility_access())
-        elif self._typing_setup is None:
+            return
+        self.settings.show_desktop_limits(window_backend.backend().missing)
+        if self._typing_setup is None:
             self.settings.show_typing(desktop_actions.typing_ready())
 
     def _open_screen_settings(self) -> None:
@@ -1445,6 +1475,16 @@ class MainWindow(QWidget):
     def _after_login(self) -> None:
         self.auth.check()
 
+    def _login_unavailable(self, message: str) -> None:
+        """Linux without a terminal we know: say what to type, and leave the buttons ready again."""
+        self._reconnect_after_check = False
+        self.set_status("sin sesión", RED)
+        self.settings.show_login_unavailable(message)
+        if self._login_card is not None:
+            self._login_card.reset(message)
+        else:
+            self.chat.add_note(message, "warning")
+
     def _on_account(self, status: AccountStatus) -> None:
         was_logged_in = self.account.logged_in if self.account else None
         self.account = status
@@ -1565,7 +1605,10 @@ class MainWindow(QWidget):
     # ------------------------------------------------------------ screen capture
     def start_capture(self) -> None:
         self.fly_away.cancel()  # a capture does not wait for any animation
-        if self.tray and config.PLATFORM == "macos":
+        if config.PLATFORM != "macos":
+            self._remember_own_position()
+            window_backend.backend().hide_own(self)
+        elif self.tray:
             self.hide()  # without a Dock icon there is nowhere to minimize to
         else:
             self.showMinimized()
@@ -1573,7 +1616,7 @@ class MainWindow(QWidget):
 
     def _capture_done(self, img: QImage) -> None:
         if config.PLATFORM == "linux":
-            self.show_window()  # only KWin unminimizes on Wayland
+            self.show_window()  # on Wayland only the desktop unminimizes or places it
         else:
             self.showNormal()  # where it was
             self._bring_to_front()
@@ -1892,6 +1935,8 @@ class MainWindow(QWidget):
         if self._save_pos_timer.isActive():
             self._save_pos_timer.stop()
             self._remember_position()
+        if config.PLATFORM != "macos" and self.isVisible():
+            self._remember_own_position()
         if self._bridge is not None and not self._closed:
             self._closed = True
             reviewable = self._memory_on() and not self._provider.chatgpt_login  # who owns it is not kept
@@ -1909,3 +1954,7 @@ class MainWindow(QWidget):
     def closeEvent(self, e):
         self.shutdown()
         super().closeEvent(e)
+        # Alt+F4, killactive: with the chat shut down, an app kept alive by its tray icon would answer nothing.
+        # KDE and macOS as always.
+        if config.PLATFORM != "macos" and window_backend.backend().kind != desktop.KDE:
+            QApplication.quit()

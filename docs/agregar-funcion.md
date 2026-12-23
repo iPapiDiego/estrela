@@ -18,7 +18,8 @@
 
 1. Lo propio de cada sistema va en `system/`, `scripts/` o `templates/`, nunca en `ui/`. A `core/` se le
    pasa la plataforma como argumento (`read_remote_mounts(platform, home)`).
-2. Escribe las **dos ramas**. Lee `config.PLATFORM` al llamar, no al importar, y deja lo que se pueda en
+2. Escribe las **dos ramas**. En Linux, además, piensa en KDE, GNOME, Hyprland y «otro»: el escritorio solo se detecta en
+   `system/desktop.py` y lo que dependa de él va en `system/window_backend.py` y sus backends. Lee `config.PLATFORM` al llamar, no al importar, y deja lo que se pueda en
    una función pura que reciba la plataforma (`capture.capture_command`, `notify.command`).
 3. Prueba las dos en cualquier máquina:
    - `monkeypatch.setattr(config, "PLATFORM", "macos")` (y `"linux"` para ver que no cambió).
@@ -32,8 +33,8 @@
    lo reproduce aquí (`scripts/ci-local.sh` lo corre). Lo que ejecute instaladores de
    verdad lleva `@pytest.mark.slow`.
 5. **Pruébalo en los dos sistemas.** CI corre las pruebas en Linux y en macOS, pero no ve la ventana: en
-   macOS vuelve a correr `scripts/install.sh`; en Fedora reinicia la app. Si solo pudiste probar uno,
-   dilo.
+   macOS vuelve a correr `scripts/install.sh`; en Linux reinicia la app (KDE, GNOME y Hyprland se comportan distinto). Si
+   no pudiste probar alguno, dilo.
 6. Si cambia qué comandos pasan sin preguntar, añade casos a `tests/test_readonly.py` para las dos
    plataformas.
 7. Si el instalador pone algo nuevo, va en `scripts/install/<sistema>.sh` y su desinstalador en

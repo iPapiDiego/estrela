@@ -1,8 +1,8 @@
-"""Fonts that follow the system (Plasma) settings.
+"""Fonts that follow the system settings (Plasma's on KDE).
 
-Family and base size come from System Settings > Fonts. Sizes in the code are
-written for a 10 pt base and scale proportionally, so a user who picks 12 pt in
-Plasma gets everything 20 % larger. Call `load()` once after QApplication exists.
+Family and base size come from the desktop's font settings. Sizes in the code are
+written for a 10 pt base and scale proportionally, so a user who picks 12 pt there
+gets everything 20 % larger. Call `load()` once after QApplication exists.
 """
 
 from PySide6.QtGui import QFont, QFontDatabase

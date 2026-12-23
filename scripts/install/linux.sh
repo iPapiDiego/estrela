@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Install Estrela (the Claude chat window) on Fedora + KDE Plasma 6.
-# Run it through scripts/install.sh, which detects the system (no sudo; it says which packages are missing).
+# Install Estrela (the Claude chat window) on Linux: Fedora, Debian/Ubuntu, Arch, openSUSE and derivatives, on KDE
+# Plasma, GNOME, Hyprland or another desktop. Run it through scripts/install.sh, which detects the system. It never
+# runs sudo or a package manager: it says which command installs what is missing.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 SESSION="${XDG_STATE_HOME:-$HOME/.local/state}/claude-panel/session"
@@ -12,16 +13,96 @@ ok()   { printf '  \e[32m✓\e[0m %s\n' "$*"; }
 fail() { printf '  \e[31m✗\e[0m %s\n' "$*"; }
 warn() { printf '  \e[33m!\e[0m %s\n' "$*"; }
 
+# shellcheck source=scripts/dispatch.sh
+. "$ROOT/scripts/dispatch.sh"
+# CLAUDE_PANEL_OS_RELEASE is only for the tests.
+RELEASE=${CLAUDE_PANEL_OS_RELEASE:-/etc/os-release}
+FAMILY=$(linux_family "$RELEASE")
+DISTRO_ID=""
+DISTRO_VERSION=""
+if [ -r "$RELEASE" ]; then
+  # shellcheck source=/dev/null
+  DISTRO_ID=$(ID=""; . "$RELEASE"; echo "$ID")
+  # shellcheck source=/dev/null
+  DISTRO_VERSION=$(VERSION_ID=""; . "$RELEASE"; echo "$VERSION_ID")
+fi
+DE=$(linux_desktop)  # kde, gnome, hyprland or other
+ATOMIC=no  # Silverblue, Kinoite, Bazzite…: /usr is read-only and packages are layered with rpm-ostree
+if [ "$FAMILY" = fedora ] && [ -e /run/ostree-booted ]; then ATOMIC=yes; fi
+
+# Arch, openSUSE and Debian name it qdbus6, and Ubuntu 24.04 only ships it by path: the same calls, with that one.
+if ! command -v qdbus-qt6 >/dev/null 2>&1; then
+  if command -v qdbus6 >/dev/null 2>&1; then
+    qdbus-qt6() { qdbus6 "$@"; }
+  elif [ -x /usr/lib/qt6/bin/qdbus ]; then
+    qdbus-qt6() { /usr/lib/qt6/bin/qdbus "$@"; }
+  fi
+fi
+
+package() {  # $1 = program: the name of its package in this family
+  case "$1:$FAMILY" in
+    qdbus:debian) echo qdbus-qt6 ;;
+    qdbus:arch) echo qt6-tools ;;
+    qdbus:suse) echo qt6-tools-qdbus ;;
+    qdbus:*) echo qt6-qttools ;;
+    spectacle:debian) echo kde-spectacle ;;
+    *) echo "$1" ;;
+  esac
+}
+
+install_command() {  # $@ = packages: the command to show, never to run
+  if [ "$ATOMIC" = yes ]; then echo "rpm-ostree install $*"; return; fi
+  case "$FAMILY" in
+    fedora) echo "sudo dnf install $*" ;;
+    debian) echo "sudo apt install $*" ;;
+    arch) echo "sudo pacman -S --needed $*" ;;
+    suse) echo "sudo zypper install $*" ;;
+    *) echo "con el gestor de paquetes de tu sistema, instala: $*" ;;
+  esac
+}
+
+# Whether the repository of this distro has a ydotool that Estrela can use (1.0 or newer) without extra steps.
+ydotool_packaged() {
+  case "$FAMILY:$DISTRO_ID" in
+    fedora:* | arch:*) return 0 ;;
+    suse:*leap*) return 1 ;;
+    suse:*) return 0 ;;
+    debian:ubuntu) [ "${DISTRO_VERSION%%.*}" -ge 26 ] 2>/dev/null ;;
+    debian:debian) [ -z "$DISTRO_VERSION" ] || [ "$DISTRO_VERSION" -ge 14 ] 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
 echo "== Revisando requisitos"
 missing=()
-python3 -c 'import PySide6' 2>/dev/null && ok "PySide6" || missing+=(python3-pyside6)
-command -v qdbus-qt6 >/dev/null && ok "qdbus-qt6" || missing+=(qt6-qttools)
-command -v spectacle >/dev/null && ok "spectacle" || missing+=(spectacle)
+# Fedora has PySide6 as a package; everywhere else (and on an atomic Fedora without it) it comes from PyPI.
+SYSTEM_QT=no
+if [ "$FAMILY" = fedora ] && python3 -c 'import PySide6' 2>/dev/null; then SYSTEM_QT=yes; fi
+if [ "$SYSTEM_QT" = yes ]; then ok "PySide6"
+else ok "PySide6: se instala desde PyPI en el venv"; fi
+if [ "$DE" = kde ]; then
+  command -v qdbus-qt6 >/dev/null && ok "qdbus-qt6" || missing+=("$(package qdbus)")
+  command -v spectacle >/dev/null && ok "spectacle" || missing+=("$(package spectacle)")
+  # without it the script would stop half way, at the shortcut and the window rule
+  if ! command -v kwriteconfig6 >/dev/null; then
+    fail "Falta kwriteconfig6 (KConfig, de KDE Frameworks 6): instálalo con el gestor de tu distro y vuelve a correr este script."
+    exit 1
+  fi
+fi
 UV=$(command -v uv || echo "$HOME/.local/bin/uv")
-[ -x "$UV" ] && ok "uv" || missing+=(uv)
-if [ ${#missing[@]} -gt 0 ]; then
+uv_by_hand=no
+if [ -x "$UV" ]; then ok "uv"
+elif [ "$ATOMIC" = no ] && { [ "$FAMILY" = fedora ] || [ "$FAMILY" = arch ]; }; then missing+=(uv)
+else uv_by_hand=yes; fi  # not in the repositories of every distro: its own installer, in the home folder
+if [ ${#missing[@]} -gt 0 ] || [ "$uv_by_hand" = yes ]; then
   fail "Faltan paquetes. Instálalos y vuelve a correr este script:"
-  echo "      sudo dnf install ${missing[*]}"
+  if [ ${#missing[@]} -gt 0 ]; then
+    echo "      $(install_command "${missing[@]}")"
+    if [ "$ATOMIC" = yes ]; then echo "      y reinicia el equipo."; fi
+  fi
+  if [ "$uv_by_hand" = yes ]; then
+    echo "      uv (sin root): curl -LsSf https://astral.sh/uv/install.sh | sh"
+  fi
   exit 1
 fi
 if command -v claude >/dev/null; then ok "Claude Code ($(command -v claude))"
@@ -31,19 +112,79 @@ else
   exit 1
 fi
 
-# Optional: so that Estrela types and presses keys in other apps. They do not stop the install.
+# Optional: captures on Hyprland, and typing and pressing keys in other apps. They do not stop the install.
+if [ "$DE" = hyprland ]; then
+  shots=()
+  command -v grim >/dev/null || shots+=(grim)
+  command -v slurp >/dev/null || shots+=(slurp)
+  if [ ${#shots[@]} -gt 0 ]; then
+    warn "Sin ${shots[*]} Estrela no puede capturar la pantalla en Hyprland:"
+    echo "      $(install_command "${shots[@]}")"
+  fi
+fi
 optional=()
-command -v ydotool >/dev/null && ok "ydotool (escribir en otras apps)" || optional+=(ydotool)
+no_ydotool=no
+if command -v ydotool >/dev/null; then ok "ydotool (escribir en otras apps)"
+elif ydotool_packaged; then optional+=(ydotool)
+else no_ydotool=yes; fi
 command -v wl-copy >/dev/null && command -v wl-paste >/dev/null && ok "wl-clipboard" || optional+=(wl-clipboard)
 if [ ${#optional[@]} -gt 0 ]; then
   warn "Opcional, para que Estrela escriba en otras apps: faltan ${optional[*]}."
-  echo "      sudo dnf install ${optional[*]}   (o Ajustes → Ver y actuar → Activar, que los instala)"
+  # Ajustes → Activar installs them, except on an atomic system
+  if [ "$ATOMIC" = yes ]; then echo "      $(install_command "${optional[@]}")   (y reinicia)"
+  else echo "      $(install_command "${optional[@]}")   (o Ajustes → Ver y actuar → Activar, que los instala)"; fi
+fi
+if [ "$no_ydotool" = yes ]; then
+  case "$FAMILY:$DISTRO_ID:$DISTRO_VERSION" in
+    debian:debian:13*)
+      warn "ydotool 1.0 solo está en trixie-backports. Para escribir en otras apps, con los backports activados:"
+      echo "      sudo apt install -t trixie-backports ydotool" ;;
+    suse:*)
+      warn "openSUSE Leap no trae ydotool: Estrela no podrá escribir en otras apps. Lo demás funciona." ;;
+    *)
+      warn "Para escribir en otras apps hace falta ydotool 1.0 o más nuevo, y puede que tu versión no lo traiga (las 0.1.x no sirven). Lo demás funciona." ;;
+  esac
 fi
 
 echo "== Entorno de Python (venv)"
-[ -d "$ROOT/venv" ] || "$UV" venv --system-site-packages --quiet "$ROOT/venv"
-"$UV" pip install --quiet --python "$ROOT/venv/bin/python" -e "$ROOT"
+if [ "$SYSTEM_QT" = yes ]; then
+  [ -d "$ROOT/venv" ] || "$UV" venv --system-site-packages --quiet "$ROOT/venv"
+  "$UV" pip install --quiet --python "$ROOT/venv/bin/python" -e "$ROOT"
+else
+  # a Python that PySide6 of PyPI has wheels for; uv downloads one if the system has none
+  [ -d "$ROOT/venv" ] || "$UV" venv --python '>=3.12,<3.15' --quiet "$ROOT/venv"
+  "$UV" pip install --quiet --python "$ROOT/venv/bin/python" -e "$ROOT" pyside6
+fi
 ok "venv listo"
+# Qt from PyPI uses some libraries of the system, which not every install has: say which are missing.
+library_package() {  # $1 = library
+  case "$1:$FAMILY" in
+    libxcb-cursor.so.0:debian | libxcb-cursor.so.0:suse) echo libxcb-cursor0 ;;
+    libxcb-cursor.so.0:*) echo xcb-util-cursor ;;
+    libxkbcommon.so.0:debian | libxkbcommon.so.0:suse) echo libxkbcommon0 ;;
+    libxkbcommon.so.0:*) echo libxkbcommon ;;
+    libxkbcommon-x11.so.0:debian | libxkbcommon-x11.so.0:suse) echo libxkbcommon-x11-0 ;;
+    libxkbcommon-x11.so.0:*) echo libxkbcommon-x11 ;;
+    libEGL.so.1:debian) echo libegl1 ;;
+    libEGL.so.1:fedora) echo libglvnd-egl ;;
+    libGL.so.1:debian) echo libgl1 ;;
+    libGL.so.1:fedora) echo libglvnd-glx ;;
+    *) echo libglvnd ;;
+  esac
+}
+if [ "$SYSTEM_QT" = no ] && [ -n "$FAMILY" ]; then
+  LIBRARIES=$("$(command -v ldconfig || echo /sbin/ldconfig)" -p 2>/dev/null) || true
+  libs=()
+  if [ -n "$LIBRARIES" ]; then
+    for so in libxcb-cursor.so.0 libxkbcommon.so.0 libxkbcommon-x11.so.0 libEGL.so.1 libGL.so.1; do
+      case "$LIBRARIES" in *"$so"*) ;; *) libs+=("$(library_package "$so")") ;; esac
+    done
+  fi
+  if [ ${#libs[@]} -gt 0 ]; then
+    warn "Faltan librerías del sistema que Qt necesita para abrir la ventana:"
+    echo "      $(install_command "${libs[@]}")"
+  fi
+fi
 # The SDK ships its own copy of the claude CLI (~400 MB). The app always uses the
 # installed CLI (config.CLAUDE_BIN), so the bundled copy is never run: remove it.
 BUNDLED=$("$ROOT/venv/bin/python" -c 'import claude_agent_sdk, pathlib; print(pathlib.Path(claude_agent_sdk.__file__).parent / "_bundled")')
@@ -57,7 +198,11 @@ fi
 if "$ROOT/venv/bin/python" -c 'from claude_panel.system import secrets; raise SystemExit(0 if secrets.available() else 1)' 2>/dev/null; then
   ok "llavero del sistema (para las keys de otros proveedores)"
 else
-  warn "Sin llavero del sistema (KWallet o Secret Service): no podrás guardar keys de otros proveedores. Claude por suscripción no lo necesita."
+  case "$DE" in
+    kde) KEYCHAIN="KWallet o Secret Service" ;;
+    *) KEYCHAIN="Secret Service: gnome-keyring, por ejemplo" ;;
+  esac
+  warn "Sin llavero del sistema ($KEYCHAIN): no podrás guardar keys de otros proveedores. Claude por suscripción no lo necesita."
 fi
 
 echo "== Datos de la versión anterior"
@@ -76,15 +221,24 @@ if [ -f "$ROOT/prefs.json" ]; then
 fi
 
 echo "== Notas para Claude ($SESSION/CLAUDE.md)"
-USER_NAME=$(getent passwd "$USER" | cut -d: -f5 | cut -d, -f1 | awk '{print $1}')
-USER_NAME=${USER_NAME:-$USER}; USER_NAME="${USER_NAME,,}"; USER_NAME="${USER_NAME^}"
+USER_NAME=$(getent passwd "${USER:-$(id -un)}" | cut -d: -f5 | cut -d, -f1 | awk '{print $1}') || true
+USER_NAME=${USER_NAME:-${USER:-$(id -un)}}
+if ((BASH_VERSINFO[0] >= 4)); then USER_NAME="${USER_NAME,,}"; USER_NAME="${USER_NAME^}"; fi
 OS_NAME=$(. /etc/os-release && echo "$PRETTY_NAME")
-CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')
+# some processors (ARM) say no model name
+CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//') || true
+CPU=${CPU:-desconocida}
 # no lspci, or no card in it, must not stop the install (pipefail)
 GPU=$(lspci 2>/dev/null | grep -Ei 'vga|3d controller' | sed 's/.*: //' | paste -sd ';' -) || true
 GPU=${GPU:-desconocida}
 RAM=$(awk '/MemTotal/ {printf "%.0f GB", $2/1048576}' /proc/meminfo)
-SYSTEM="$OS_NAME, KDE Plasma 6 (${XDG_SESSION_TYPE:-wayland}), CPU $CPU, GPU $GPU, RAM $RAM."
+case "${DE:-}" in
+  kde) DESKTOP_NAME="KDE Plasma 6" ;;
+  gnome) DESKTOP_NAME="GNOME" ;;
+  hyprland) DESKTOP_NAME="Hyprland" ;;
+  *) DESKTOP_NAME=${XDG_CURRENT_DESKTOP:-escritorio no reconocido} ;;
+esac
+SYSTEM="$OS_NAME, $DESKTOP_NAME (${XDG_SESSION_TYPE:-wayland}), CPU $CPU, GPU $GPU, RAM $RAM."
 mkdir -p "$SESSION"
 # v0.4 notes said "no sudo": replace them (backup kept) so Claude knows about pkexec.
 if [ -f "$SESSION/CLAUDE.md" ] && grep -q "No puedes usar sudo" "$SESSION/CLAUDE.md"; then
@@ -95,7 +249,20 @@ fi
 SESSION_SED=$(printf '%s' "$SESSION" | sed 's/[&|\\]/\\&/g')
 if [ ! -f "$SESSION/CLAUDE.md" ]; then
   SYSTEM_SED=${SYSTEM//&/\\&}; SYSTEM_SED=${SYSTEM_SED//|/\\|}
+  case "${DE:-}" in
+    kde) HOW="el icono"; WHERE=" en la barra superior de Plasma (o Meta+C)"; POLKIT="KDE"; SKILLS_OF="KDE Plasma, " ;;
+    gnome) HOW="el lanzador"; WHERE=" (o con Super+C; si estaba ocupado, Super+Shift+C)"; POLKIT="GNOME"; SKILLS_OF="GNOME, " ;;
+    hyprland) HOW="el lanzador"; WHERE=" (o con Super+C; si estaba ocupado, Super+Shift+C)"; POLKIT="El sistema"; SKILLS_OF="Hyprland, " ;;
+    *) HOW="el lanzador"; WHERE=""; POLKIT="El sistema"; SKILLS_OF="" ;;
+  esac
+  case "${FAMILY:-}" in
+    fedora) SKILLS_OF+="paquetes de Fedora, " ;;
+    debian) SKILLS_OF+="paquetes de Debian y Ubuntu, " ;;
+    arch) SKILLS_OF+="paquetes de Arch, " ;;
+    suse) SKILLS_OF+="paquetes de openSUSE, " ;;
+  esac
   sed -e "s|{NAME}|$USER_NAME|g" -e "s|{SYSTEM}|$SYSTEM_SED|" -e "s|{SESSION}|$SESSION_SED|g" \
+    -e "s|{HOW}|$HOW|" -e "s|{WHERE}|$WHERE|" -e "s|{POLKIT}|$POLKIT|" -e "s|{SKILLS}|$SKILLS_OF|" \
     "$ROOT/templates/session-CLAUDE.linux.md" > "$SESSION/CLAUDE.md"
   ok "creado"
 else ok "ya existía, no se toca"; fi
@@ -112,32 +279,49 @@ fi
 
 echo "== Habilidades (skills) y root"
 # Same function the app uses on every start: a skills folder of your own is never touched.
-SKILLS=$("$ROOT/venv/bin/python" - "$SESSION" <<'EOF'
+SKILLS=$("$ROOT/venv/bin/python" - "$SESSION" "$DE" "$FAMILY" <<'EOF'
 import sys
 from pathlib import Path
 
 from claude_panel.config import PLATFORM, SKILLS_DIR
 from claude_panel.core.workspace import link_skills
 
-linked = link_skills(Path(sys.argv[1]), SKILLS_DIR, PLATFORM)
+linked = link_skills(Path(sys.argv[1]), SKILLS_DIR, PLATFORM, tags=sys.argv[2:])
 print("own" if linked is None else len(linked))
 EOF
 )
 if [ "$SKILLS" = own ]; then ok "ya tienes tu propia carpeta de skills, no se toca"
 else ok "$SKILLS skills enlazados"; fi
-if command -v pkexec >/dev/null && pgrep -f polkit-kde-authentication-agent >/dev/null; then
-  ok "pkexec + ventana de contraseña de KDE"
-else
-  fail "Sin pkexec o sin el agente de polkit de KDE: Estrela no podrá pedir root (sudo dnf install polkit-kde)"
-fi
+case "$DE" in
+  kde)
+    if command -v pkexec >/dev/null && pgrep -f polkit-kde-authentication-agent >/dev/null; then
+      ok "pkexec + ventana de contraseña de KDE"
+    elif [ "$FAMILY" = fedora ]; then
+      fail "Sin pkexec o sin el agente de polkit de KDE: Estrela no podrá pedir root (sudo dnf install polkit-kde)"
+    else
+      fail "Sin pkexec o sin el agente de polkit de KDE: Estrela no podrá pedir root."
+    fi ;;
+  gnome)  # the agent is part of GNOME Shell
+    if command -v pkexec >/dev/null; then ok "pkexec + ventana de contraseña de GNOME"
+    else fail "Sin pkexec: Estrela no podrá pedir root."; fi ;;
+  *)
+    if command -v pkexec >/dev/null && pgrep -f 'polkit.*agent|polkit-gnome|lxqt-policykit|lxpolkit' >/dev/null; then
+      ok "pkexec + agente de polkit"
+    else
+      fail "Sin pkexec o sin un agente de polkit en marcha (hyprpolkitagent, lxqt-policykit, mate-polkit…): Estrela no podrá pedir root."
+    fi ;;
+esac
 
-echo "== Icono y lanzador (Meta+C)"
+if [ "$DE" = kde ]; then echo "== Icono y lanzador (Meta+C)"
+else echo "== Icono y lanzador"; fi
 mkdir -p "$APPS_DIR" "$ICONS_DIR"
 cp "$ROOT/assets/claude-chat.svg" "$ROOT/assets/estrela-icon.svg" "$ICONS_DIR/"
 rm -f "$ICONS_DIR/claude-panel-icon.svg"  # the icon before the rename
 chmod +x "$ROOT/scripts/toggle.sh"
 # The Desktop Entry Exec quoting is the same as the login entry's (a repository path may have spaces).
 TOGGLE=$("$ROOT/venv/bin/python" -c 'import sys; from claude_panel.system.login_item import quote_exec; print(quote_exec(sys.argv[1]))' "$ROOT/scripts/toggle.sh")
+KDE_SHORTCUT=""
+if [ "$DE" = kde ]; then KDE_SHORTCUT=$'\nX-KDE-Shortcuts=Meta+C'; fi
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
@@ -147,8 +331,7 @@ Exec=$TOGGLE
 Icon=$ICONS_DIR/estrela-icon.svg
 Terminal=false
 Categories=Utility;
-StartupNotify=false
-X-KDE-Shortcuts=Meta+C
+StartupNotify=false$KDE_SHORTCUT
 Actions=new-chat;settings;quit;
 
 [Desktop Action new-chat]
@@ -166,13 +349,34 @@ Name=Cerrar Estrela
 Icon=application-exit
 Exec=$TOGGLE quit
 EOF
-kwriteconfig6 --file kglobalshortcutsrc --group services --group claude-panel.desktop --key _launch "Meta+C"
+if [ "$DE" = kde ]; then
+  kwriteconfig6 --file kglobalshortcutsrc --group services --group claude-panel.desktop --key _launch "Meta+C"
+fi
 # «Abrir al iniciar sesión» is the user's to tick (Ajustes): this never creates it, only points an existing one here.
 if [ -n "$("$ROOT/venv/bin/python" -c 'from claude_panel.system import login_item; print(login_item.refresh())' 2>/dev/null || true)" ]; then
   ok "inicio automático: ruta actualizada (sigue como estaba)"
 fi
-kbuildsycoca6 >/dev/null 2>&1 || true
+if [ "$DE" = kde ]; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
 ok "lanzador instalado"
+
+# Outside KDE there is nothing of KWin nor of Plasma to set up: this is the end.
+if [ "$DE" != kde ]; then
+  case "$DE" in
+    gnome)
+      echo "== GNOME (extensión y atajo)"
+      "$ROOT/venv/bin/python" "$ROOT/scripts/linux_desktop.py" gnome-install "$ROOT"
+      echo "  El icono de la bandeja solo se ve con una extensión AppIndicator; sin ella, abre Estrela con el atajo o el lanzador." ;;
+    hyprland)
+      echo "== Hyprland (regla de ventana y atajo)"
+      "$ROOT/venv/bin/python" "$ROOT/scripts/linux_desktop.py" hypr-install "$ROOT" ;;
+  esac
+  echo
+  echo "Listo. Abre «Estrela» desde el lanzador de aplicaciones."
+  if [ "$DE" = other ]; then
+    echo "Para un atajo de teclado, créalo en tu escritorio con la orden: $TOGGLE"
+  fi
+  exit 0
+fi
 
 echo "== Regla de ventana de KWin (encima, sin barra de tareas)"
 # KWin 6 only reads the rules listed in General/rules (with their number in count).

@@ -1,12 +1,13 @@
 [project]
 name = "claude-panel"
 version = "1.8.0"
-description = "Estrela (Portuguese and Galician for «star»): a desktop assistant for KDE Plasma 6 and macOS"
+description = "Estrela (Portuguese and Galician for «star»): a desktop assistant for Linux (KDE Plasma, GNOME, Hyprland) and macOS"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Diego AP" }]
-# On Fedora, PySide6 is the system's (python3-pyside6) and the venv uses --system-site-packages.
+# On Fedora, PySide6 is the system's (python3-pyside6) and the venv uses --system-site-packages; elsewhere the
+# installer gets it from PyPI into the venv.
 # keyring: the keys of the providers go to the system keychain (system/secrets.py); on Fedora pip gives it to the venv.
 # certifi: the CAs of the key test on macOS, where the bundled Python's OpenSSL does not read the Keychain.
 dependencies = ["claude-agent-sdk==0.2.190", "keyring>=25", "certifi>=2024.2.2", "pyside6; sys_platform == 'darwin'"]

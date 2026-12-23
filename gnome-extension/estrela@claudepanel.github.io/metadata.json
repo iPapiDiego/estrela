@@ -1,0 +1,15 @@
+{
+  "uuid": "estrela@claudepanel.github.io",
+  "name": "Estrela",
+  "description": "Lets Estrela place its own window, keep it on top, know which window is in front and bring an app forward. It does not capture, type or run anything.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "url": "https://github.com/iPapiDiego/estrela"
+}

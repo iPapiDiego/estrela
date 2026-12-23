@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from claude_panel import config
-from claude_panel.core.workspace import skill_folders
+from claude_panel.core.workspace import builtin_skill_folders, skill_tags
 
 SYSTEMS = ("linux", "macos")
 NAME_MAX = 40
@@ -127,9 +127,9 @@ def list_skills(
     builtin_root: Path | None = None,
     user_root: Path | None = None,
 ) -> list[Skill]:
-    """The built-in skills of `platform`, then the user's (those not in `disabled` and for this system)."""
+    """The built-in skills linked here for `platform`, then the user's (those not in `disabled` and for this system)."""
     skills = []
-    for folder in skill_folders(_builtin_root(builtin_root), platform).values():
+    for folder in builtin_skill_folders(_builtin_root(builtin_root), platform, skill_tags(platform)).values():
         if skill := read_skill(folder, builtin=True):
             skills.append(skill)
     for folder in user_skill_folders(_user_root(user_root), platform, disabled).values():

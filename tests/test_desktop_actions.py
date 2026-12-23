@@ -6,11 +6,14 @@ clipboard, KWin and the keys are only words.
 
 import asyncio
 import os
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -709,3 +712,174 @@ def test_every_script_it_builds_compiles(tmp_path):
             ["osacompile", "-o", str(tmp_path / f"{name}.scpt"), "-e", script], capture_output=True, text=True
         )
         assert done.returncode == 0, f"{name}: {done.stderr}"
+
+
+# ------------------------------------------------------------ GNOME, Hyprland and the rest: through their backend
+def on_backend(linux, monkeypatch, **options):
+    from linux_app_fakes import FakeBackend, install_backend
+
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+    monkeypatch.setattr(da.kwin_watch, "run_once", lambda source: pytest.fail("asked KWin"))
+    return install_backend(monkeypatch, FakeBackend("hyprland", **options))
+
+
+def test_outside_kde_the_app_is_brought_forward_by_the_backend_off_the_loop(linux, monkeypatch):
+    backend = on_backend(linux, monkeypatch)
+    outcome = run(da.type_text("hola", "kate", False))
+    assert outcome.ok and linux.run.of(da.YDOTOOL)
+    [(name, thread)] = backend.args("activate_app")
+    assert name == "kate" and thread is not threading.main_thread()
+
+
+@pytest.mark.parametrize("action", ["type", "keys"])
+def test_without_a_way_to_bring_the_app_forward_nothing_is_typed(linux, monkeypatch, action):
+    on_backend(linux, monkeypatch, activates=False)
+    linux.window = in_front("kate", "notas")  # even if it looks to be in front
+    coroutine = da.type_text("hola", "kate", True) if action == "type" else da.press_keys("cmd+s", "kate")
+    outcome = run(coroutine)
+    assert not outcome.ok and "al frente" in outcome.text and linux.run.calls == []
+
+
+def test_a_desktop_with_no_backend_does_not_pretend(linux, monkeypatch, tmp_path):
+    from linux_app_fakes import use_desktop
+
+    use_desktop(monkeypatch, "other", tmp_path)
+    monkeypatch.setattr(da.kwin_watch, "run_once", lambda source: pytest.fail("asked KWin"))
+    outcome = run(da.type_text("hola", "kate", False))
+    assert not outcome.ok and "al frente" in outcome.text and linux.run.calls == []
+
+
+def test_the_app_name_reaches_the_backend_as_it_is(linux, monkeypatch):
+    backend = on_backend(linux, monkeypatch, activates=False)
+    hostile = 'x"; os.execute("rm -rf ~") --\n$(reboot)'
+    run(da.press_keys("cmd+s", hostile))
+    assert [args[0] for args in backend.args("activate_app")] == [hostile.strip()]
+
+
+# ------------------------------------------------------------ «Activar» on each distro (the root script, run for real
+# on folders of the test: fake package managers and systemd in a PATH with nothing else that could change the system)
+MANAGERS = ("dnf", "apt-get", "pacman", "zypper")
+TOOLS = ("cat", "seq", "sleep", "mkdir", "grep", "sed", "head", "tr", "cut", "rm", "cp", "chmod", "ln", "env", "uname")
+
+
+def executable(path, body):
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def activate(tmp_path):
+    folder = Path(tempfile.mkdtemp(prefix="yd", dir="/tmp"))  # a unix socket path must be short
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    server.bind(str(folder / "s"))
+
+    def go(managers=("dnf",), installed=False, atomic=False, socket_path=True, install_fails=False):
+        for name in ("bin", "avail", "etc/systemd/system", "etc/modules-load.d"):
+            (tmp_path / name).mkdir(parents=True, exist_ok=True)
+        bin_, avail, log = tmp_path / "bin", tmp_path / "avail", tmp_path / "log"
+        for tool in TOOLS:
+            if real := shutil.which(tool):
+                (bin_ / tool).symlink_to(real)
+        usage = "  -p, --socket-path=PATH  Custom socket path" if socket_path else "Usage: ydotoold [-h]"
+        executable(avail / "ydotoold", f"echo '{usage}'")
+        for name in ("ydotool", "wl-copy", "wl-paste"):
+            executable(avail / name, "exit 0")
+        if installed:
+            for path in avail.iterdir():
+                (bin_ / path.name).symlink_to(path)
+        install = (
+            'echo "E: Unable to locate package ydotool" >&2; exit 100'
+            if install_fails
+            else f'for f in "{avail}"/*; do [ -e "{bin_}/${{f##*/}}" ] || ln -s "$f" "{bin_}/${{f##*/}}"; done'
+        )
+        for manager in managers:
+            executable(bin_ / manager, f'echo "{manager} $*" >> "{log}"\n{install}')
+        executable(bin_ / "systemctl", f'echo "systemctl $*" >> "{log}"')
+        executable(bin_ / "modprobe", "exit 0")
+        executable(bin_ / "stat", "echo 1000")
+        if atomic:
+            (tmp_path / "ostree-booted").touch()
+        script = (
+            da.ACTIVATE_SCRIPT.replace("/etc/", f"{tmp_path}/etc/")
+            .replace("/run/ostree-booted", f"{tmp_path}/ostree-booted")
+            .replace(da.YDOTOOL_SOCKET, str(folder / "s"))
+        )
+        done = subprocess.run(
+            [shutil.which("bash"), "-c", script, "claude-panel", "1000", "1000"],
+            env={"PATH": str(bin_)},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        ran = log.read_text().splitlines() if log.exists() else []
+        unit = tmp_path / "etc/systemd/system" / da.SERVICE
+        return SimpleNamespace(
+            code=done.returncode,
+            said=(done.stdout + done.stderr).strip(),
+            packages=[line for line in ran if line.split()[0] in MANAGERS],
+            enabled=any("enable" in line for line in ran if line.startswith("systemctl")),
+            unit=unit.exists(),
+        )
+
+    yield go
+    server.close()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.mark.parametrize(
+    ("manager", "install"),
+    [("dnf", "install -y"), ("apt-get", "install"), ("pacman", "-S"), ("zypper", "install")],
+)
+def test_activating_installs_with_the_manager_of_the_distro(activate, manager, install):
+    done = activate(managers=(manager,))
+    assert done.code == 0, done.said
+    [line] = [line for line in done.packages if " update" not in line]
+    assert line.startswith(f"{manager} ") and install in line and "ydotool" in line and "wl-clipboard" in line
+    if manager != "dnf":
+        unattended = {"-y", "--yes", "--noconfirm", "--non-interactive"}
+        assert unattended & set(line.split())  # there is no one to answer a question
+    assert done.unit and done.enabled
+
+
+def test_nothing_is_installed_when_it_is_all_there(activate):
+    done = activate(installed=True)
+    assert done.code == 0, done.said
+    assert done.packages == [] and done.unit and done.enabled
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_an_old_ydotool_is_said_and_leaves_no_service(activate, installed):
+    """0.1.x (Debian 12, Ubuntu 22.04 to 25.10) does not know --socket-path: the service would never work."""
+    done = activate(managers=("apt-get",), installed=installed, socket_path=False)
+    assert done.code not in (0, 1, 2, 3, 4, 5), done.said  # a code of its own
+    assert "ydotool" in done.said.splitlines()[-1]  # the line the app shows
+    assert not done.unit and not done.enabled
+
+
+def test_a_package_that_the_distro_does_not_have(activate):
+    done = activate(managers=("apt-get",), install_fails=True)
+    assert done.code != 0 and "ydotool" in done.said
+    assert not done.unit and not done.enabled
+
+
+def test_an_atomic_image_is_told_what_to_type_and_nothing_is_installed(activate):
+    done = activate(managers=("dnf",), atomic=True)
+    assert done.code != 0 and done.packages == [] and not done.unit and not done.enabled
+    last = done.said.splitlines()[-1]
+    assert "rpm-ostree install" in last and "ydotool" in last and "wl-clipboard" in last
+
+
+def test_an_atomic_image_with_everything_layered_is_activated(activate):
+    done = activate(atomic=True, installed=True)
+    assert done.code == 0, done.said
+    assert done.unit
+
+
+def test_without_any_package_manager_it_stops_and_says_so(activate):
+    done = activate(managers=())
+    assert done.code != 0 and "ydotool" in done.said and not done.unit
+
+
+def test_the_setup_takes_only_the_ids_from_outside():
+    program_name, args = da.activation_command(1000, 1001)
+    assert args[3:] == ["claude-panel", "1000", "1001"] and args[2] == da.ACTIVATE_SCRIPT

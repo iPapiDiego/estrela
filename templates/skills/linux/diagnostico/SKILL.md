@@ -34,7 +34,7 @@ Para que se ejecuten sin pedir permiso, escribe cada comando en una línea y sin
 - Estrela (esta ventana) y Claude Code en la terminal salen por separado.
 
 ## Limpieza segura (pide confirmación)
-- Caché de paquetes: `pkexec dnf clean all`.
+- Caché de paquetes: `pkexec dnf clean all` (Fedora), `pkexec apt clean` (Debian y Ubuntu), `pkexec pacman -Sc` (Arch) o `pkexec zypper clean` (openSUSE).
 - Logs viejos: `pkexec journalctl --vacuum-time=2weeks`.
 - Flatpaks sin usar: `flatpak uninstall --unused -y`.
 - Nunca borres en `~` sin mostrar antes qué y cuánto.

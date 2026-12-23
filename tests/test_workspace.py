@@ -140,7 +140,9 @@ def test_platform_skill_wins_over_common(tmp_path, skills):
 
 @pytest.mark.parametrize(("platform", "names"), [("linux", LINUX_SKILLS), ("macos", MACOS_SKILLS)])
 def test_repo_skills_per_platform(tmp_path, platform, names):
-    assert set(link_skills(tmp_path, config.SKILLS_DIR, platform)) == names
+    # KDE on Fedora: the skills of a desktop or a distro are linked only there (tests/test_linux_skills.py)
+    tags = {"tags": ("kde", "fedora")} if platform == "linux" else {}
+    assert set(link_skills(tmp_path, config.SKILLS_DIR, platform, **tags)) == names
 
 
 def test_every_repo_skill_has_frontmatter():

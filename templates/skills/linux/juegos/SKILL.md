@@ -30,7 +30,7 @@ Dale al usuario la línea para pegar. No edites `localconfig.vdf` con Steam abie
 - Compatibilidad de un juego: usa la habilidad `protondb`.
 
 ## Otros lanzadores
-- Lutris (`dnf install lutris`): Battle.net, EA, emuladores.
+- Lutris (paquete `lutris` de la distro o Flatpak `net.lutris.Lutris`): Battle.net, EA, emuladores.
 - Heroic (Flatpak `com.heroicgameslauncher.hgl`): Epic, GOG, Amazon.
 
 ## Reglas

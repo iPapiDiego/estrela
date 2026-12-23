@@ -11,15 +11,14 @@ usage() {  # $1 = install | uninstall
     echo "En macOS:"
     echo "  --no-autostart  no abrir la app al iniciar sesión (se recuerda al actualizar)"
     echo "  --autostart     volver a abrirla al iniciar sesión"
-    echo "En Fedora con KDE Plasma:"
   else
     echo "Detecta el sistema y desinstala claude-panel. Tus notas y preferencias se conservan."
     echo
-    echo "En macOS y en Fedora:"
+    echo "En macOS y en Linux:"
     echo "  --purge-data    borrar también las notas, preferencias, skills, memoria y caché de claude-panel"
-    echo "En Fedora con KDE Plasma:"
   fi
-  echo "  --force         intentarlo aunque no se detecte Fedora o KDE Plasma"
+  echo "En Linux (Fedora, Debian, Ubuntu, Arch, openSUSE y derivadas; KDE Plasma, GNOME, Hyprland u otro):"
+  echo "  --force         intentarlo aunque no se reconozca la distro"
 }
 
 check_options() {  # $1 = install | uninstall, $2 = the options of this system, rest = the user's
@@ -36,24 +35,65 @@ check_options() {  # $1 = install | uninstall, $2 = the options of this system, 
   done
 }
 
+# The distro family of an os-release file: fedora, debian, arch, suse or nothing. The ones without systemd are
+# nothing too, whatever they say they are like.
+linux_family() {  # $1 = os-release
+  [ -r "$1" ] || return 0
+  local ids
+  # shellcheck source=/dev/null
+  ids=" $(ID="" ID_LIKE=""; . "$1"; echo "${ID:-} ${ID_LIKE:-}") "
+  case "$ids" in *" devuan "* | *" artix "* | *" alpine "* | *" nixos "*) return 0 ;; esac
+  case "$ids" in
+    *" fedora "*) echo fedora ;;
+    *" debian "* | *" ubuntu "*) echo debian ;;
+    *" arch "*) echo arch ;;
+    *suse*) echo suse ;;
+  esac
+}
+
+# kde, gnome, hyprland or other: the same table as system/desktop.py (detect) and toggle.sh. From a console with
+# no desktop variables, an installed plasmashell still means KDE, as before.
+kde_or_other() {  # Plasma 5 has none of what is used of Plasma 6 (KWin 6, kwriteconfig6): it goes as «other»
+  if [ "${KDE_SESSION_VERSION:-}" = 5 ]; then echo other; else echo kde; fi
+}
+linux_desktop() {
+  local name names=()
+  IFS=: read -ra names <<< "${XDG_CURRENT_DESKTOP:-}"
+  for name in ${names[@]+"${names[@]}"}; do
+    case "$name" in
+      [Kk][Dd][Ee]) kde_or_other; return ;;
+      [Gg][Nn][Oo][Mm][Ee]) echo gnome; return ;;
+      [Hh][Yy][Pp][Rr][Ll][Aa][Nn][Dd]) echo hyprland; return ;;
+    esac
+  done
+  if [ "${KDE_FULL_SESSION:-}" = true ]; then  # a KDE that does not set XDG_CURRENT_DESKTOP
+    kde_or_other
+  elif [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    echo hyprland
+  elif [ -z "${XDG_CURRENT_DESKTOP:-}" ] && command -v plasmashell >/dev/null 2>&1; then
+    kde_or_other
+  else
+    echo other
+  fi
+}
+
 dispatch_linux() {  # $1 = repository, $2 = install | uninstall, rest = the user's options
   local root=$1 action=$2
   shift 2
   # CLAUDE_PANEL_OS_RELEASE is only for the tests.
   local release=${CLAUDE_PANEL_OS_RELEASE:-/etc/os-release}
-  local name="Linux" ids="" fedora=no plasma=no allowed="--force" arg
+  local name="Linux" family allowed="--force" arg label=""
   # shellcheck source=/dev/null
   if [ -r "$release" ]; then
-    ids=" $(ID="" ID_LIKE=""; . "$release"; echo "${ID:-} ${ID_LIKE:-}") "
     name=$(NAME=Linux VERSION_ID=""; . "$release"; echo "${NAME% Linux}${VERSION_ID:+ $VERSION_ID}")
   fi
-  case "$ids" in *" fedora "*) fedora=yes ;; esac
-  if command -v plasmashell >/dev/null 2>&1; then
-    plasma=yes
-    echo "Sistema detectado: $name · KDE Plasma"
-  else
-    echo "Sistema detectado: $name"
-  fi
+  family=$(linux_family "$release")
+  case "$(linux_desktop)" in
+    kde) label="KDE Plasma" ;;
+    gnome) label="GNOME" ;;
+    hyprland) label="Hyprland" ;;
+  esac
+  echo "Sistema detectado: $name${label:+ · $label}"
 
   if [ "$action" = uninstall ]; then allowed="--purge-data --force"; fi
   check_options "$action" "$allowed" "$@"
@@ -62,10 +102,9 @@ dispatch_linux() {  # $1 = repository, $2 = install | uninstall, rest = the user
     if [ "$arg" = --force ]; then force=yes; else args+=("$arg"); fi
   done
 
-  if [ "$fedora" = no ] || [ "$plasma" = no ]; then
-    echo "  ✗ claude-panel necesita Fedora y KDE Plasma 6."
-    if [ "$fedora" = no ]; then echo "      · $name no es Fedora ni se basa en Fedora."; fi
-    if [ "$plasma" = no ]; then echo "      · No está KDE Plasma (no se encuentra plasmashell)."; fi
+  if [ -z "$family" ]; then
+    echo "  ✗ claude-panel necesita Fedora, Debian, Ubuntu, Arch, openSUSE o una derivada, con systemd."
+    echo "      · $name no se reconoce como ninguna de ellas."
     if [ "$force" = no ]; then
       echo "  No se tocó nada. Para intentarlo igualmente: scripts/$action.sh --force"
       exit 1
@@ -91,7 +130,7 @@ dispatch() {  # $1 = repository, $2 = install | uninstall, rest = the user's opt
       exec /bin/bash "$root/scripts/$action/macos.sh" "$@" ;;
     Linux) dispatch_linux "$root" "$action" "$@" ;;
     *)
-      echo "  ✗ claude-panel funciona en macOS y en Fedora con KDE Plasma 6, no en $system. No se tocó nada."
+      echo "  ✗ claude-panel funciona en macOS y en Linux, no en $system. No se tocó nada."
       exit 1 ;;
   esac
 }

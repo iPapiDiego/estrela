@@ -25,7 +25,8 @@ para que un agente las aplique **una por una**.
 - **Dos PCs:** laptop Intel (12 GB) y PC de juegos con GPU dedicada. Todo debe funcionar en
   ambas. Lo específico de una (GPU, modo juego) se detecta y se oculta si no aplica.
 - Código en inglés. Interfaz y documentación en español.
-- **Dos sistemas:** todo debe funcionar en Fedora/KDE y en macOS. Lo de cada uno va en `system/`,
+- **Dos sistemas:** todo debe funcionar en Linux (Fedora, Debian/Ubuntu, Arch y openSUSE, con KDE, GNOME, Hyprland u otro
+  escritorio) y en macOS. Lo de cada uno va en `system/`,
   `scripts/` y `templates/`, elegido por `config.PLATFORM`. En macOS, root con la ventana nativa
   (`osascript … with administrator privileges`), nunca `sudo`.
 
@@ -106,6 +107,37 @@ servidor.
   además, los permisos de `.credentials.json`.
 - [ ] El agente puede leer sin tarjeta los archivos de la carpeta personal, también las credenciales en archivo de `~/.claude` y de
   la carpeta de Estrela. Decidir si se deniega.
+
+---
+
+## Linux en las distros y escritorios populares (2026-12-23, sin publicar)
+
+### [x] Hecho en el código (probado solo con dobles en macOS)
+- Instalador y desinstalador para las familias Fedora, Debian/Ubuntu, Arch y openSUSE; nunca usan `sudo`.
+- KDE (sin cambios), GNOME 45 a 51 (extensión propia en `gnome-extension/`), Hyprland (sintaxis Lua y antigua) y «otro».
+- Atajo con Super+Shift+C de respaldo, capturas (Spectacle, `slurp` y `grim`, portal), login según la terminal, «Activar» por
+  gestor de paquetes, skills y notas según distro y escritorio, y trabajo de CI `distros`.
+
+### [ ] **Pendiente de probar en Linux real** (nada de lo anterior se ha probado allí)
+- [ ] Instalar y desinstalar en cada familia y en una Fedora atómica; las librerías de Qt que avisa que faltan y los
+  nombres de paquete. Lanzar el trabajo de CI `distros` (aún no se ha corrido).
+- [ ] KDE Plasma 6 (que nada haya cambiado) y Plasma 5 como «otro».
+- [ ] GNOME: la extensión tras volver a entrar, el atajo (Super+C y Super+Shift+C), la ventana encima tras bloquear y
+  desbloquear, traer una app al frente, captura por el portal (permiso y que no quede archivo), sin AppIndicator, y sin
+  extensión pedir la ventana con ella detrás.
+- [ ] Hyprland (Lua y antigua): la regla flotante, la línea `hl.on` de arranque, dos arranques a la vez con `uwsm`, los
+  atajos, la captura con el panel sin foco (no debe salir) y Alt+F4 o `killactive` (la app sale del todo).
+- [ ] Otros escritorios, en X11 (colocar y quedarse encima) y en Wayland.
+- [ ] Iniciar sesión con cada terminal (que no lo dé por terminado al abrirla), `kgx` con una Consola abierta y sin ella,
+  y `ptyxis`.
+- [ ] «Activar» en cada distro, también con `ydotool` 0.1.x (`ydotoold --help` sin comprobar).
+- [ ] Portal: detener con el diálogo abierto y aceptar después (no queda archivo en Imágenes).
+- [ ] macOS con la app real: «Iniciar sesión» (se reorganizó el código, mismo comportamiento en pruebas).
+- [ ] Medir CPU y RAM en reposo, trabajando y oculta en Linux.
+
+### [ ] Por decidir o pulir
+- Con `kgx`, la tarjeta de inicio de sesión dice que conecta al cerrar la terminal; en realidad conecta al ver la sesión.
+- En «otro» escritorio, WhatsApp abre el navegador y no puede ver la ventana.
 
 ---
 

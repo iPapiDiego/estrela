@@ -37,12 +37,21 @@ for _variable, _folder in (
     (SANDBOX / _folder).mkdir()
     os.environ[_variable] = str(SANDBOX / _folder)
 os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+# The tests of before fix what Linux does with KDE, so KDE is the desktop unless a test says otherwise.
+os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+os.environ.pop("KDE_FULL_SESSION", None)  # says KDE by itself: a test that wants it sets it
+os.environ.pop("KDE_SESSION_VERSION", None)  # 5 is not KDE for the app: the tests of KDE fix Plasma 6
 
 # A `claude` that only fails, first in the PATH (config.CLAUDE_BIN and whoever looks for it find this one).
 _FAKE_CLI = SANDBOX / "bin" / "claude"
 _FAKE_CLI.parent.mkdir()
 _FAKE_CLI.write_text('#!/bin/sh\necho "CLI falsa: las pruebas no ejecutan la CLI real" >&2\nexit 1\n')
 _FAKE_CLI.chmod(0o755)
+# ...and a `konsole` that only fails: a KDE has one, and the login looks for its terminal (no test opens a real one).
+_FAKE_KONSOLE = _FAKE_CLI.with_name("konsole")
+_FAKE_KONSOLE.write_text("#!/bin/sh\nexit 1\n")
+_FAKE_KONSOLE.chmod(0o755)
 os.environ["PATH"] = f"{_FAKE_CLI.parent}{os.pathsep}{os.environ.get('PATH', '')}"
 # Without a path the SDK prefers the CLI it brings inside (the venv of CI has it).
 SubprocessCLITransport._find_cli = lambda _self: str(_FAKE_CLI)
@@ -94,6 +103,15 @@ def _own_user_folders(tmp_path, monkeypatch):
     # `saved_at()` reads the date of this file: with the real one a test passed on a machine that had used the app
     # (an old file) and failed on CI (none). Now nobody has a last chat file unless the test writes it.
     monkeypatch.setattr(last_session, "LAST_SESSION_FILE", tmp_path / "last-session")
+
+
+@pytest.fixture(autouse=True)
+def kde_by_default(monkeypatch):
+    """The desktop of every test, whatever the machine has: KDE (tests/linux_app_fakes.py picks another)."""
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    monkeypatch.delenv("KDE_FULL_SESSION", raising=False)
+    monkeypatch.delenv("KDE_SESSION_VERSION", raising=False)
 
 
 class FakeKeychain:

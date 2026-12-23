@@ -81,6 +81,7 @@ from claude_panel.core.workspace import (
     link_skills,
     mcp_servers_above,
     read_remote_mounts,
+    skill_tags,
 )
 from claude_panel.system import secrets
 from claude_panel.system.bundle import APP_NAME
@@ -349,7 +350,9 @@ class ClaudeBridge(QObject):
     def relink_skills(self) -> None:
         """The session's skills: the built-in ones and the user's own that are on (and for this system)."""
         with contextlib.suppress(OSError):
-            link_skills(SESSION_DIR, SKILLS_DIR, PLATFORM, USER_SKILLS_DIR, self.skills_disabled)
+            link_skills(
+                SESSION_DIR, SKILLS_DIR, PLATFORM, USER_SKILLS_DIR, self.skills_disabled, tags=skill_tags(PLATFORM)
+            )
 
     def recall(self, topic: str) -> str | None:
         """What consultar_memoria answers: the notes about a topic; None if the memory is off."""

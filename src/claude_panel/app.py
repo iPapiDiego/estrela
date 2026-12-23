@@ -1,6 +1,6 @@
 """Entry point: `python -m claude_panel`.
 
-`--hidden`: start out of sight (macOS: only the menu bar icon; Linux: the window minimized).
+`--hidden`: start out of sight (macOS: only the menu bar icon; KDE: the window minimized; other Linux: not shown).
 `--self-test`: check that nothing is missing.
 """
 
@@ -73,12 +73,18 @@ def main() -> None:
             if misplaced:
                 window.show_move_notice()
     else:
-        from claude_panel.system import kwin_watch
+        from claude_panel.system import desktop, window_backend
 
-        kwin_watch.start(app, window.window_dbus)  # which window is in front, for Claude
+        backend = window_backend.backend()
+        backend.start(app, window.window_dbus)  # which window is in front, for Claude
         app.aboutToQuit.connect(window.shutdown)  # «Salir» in the tray menu: no close event comes
-        if hidden:  # a minimized window is still one Meta+C and the tray «Abrir» bring back
-            window.showMinimized()
-        else:
-            window.show()
+        if backend.kind == desktop.KDE:
+            if hidden:  # a minimized window is still one Meta+C and the tray «Abrir» bring back
+                window.showMinimized()
+            else:
+                window.show()
+        else:  # hiding is hide() here: with an icon to bring it back, hidden is not closed
+            app.setQuitOnLastWindowClosed(window.tray is None)
+            if not hidden:
+                window.show_window()
     sys.exit(app.exec())
