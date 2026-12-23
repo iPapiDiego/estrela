@@ -8,6 +8,7 @@ Nothing of what goes through is ever logged: `account/login/start` carries an AP
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -72,8 +73,8 @@ class CodexClient:
         """Start the process. A client is started only once."""
         if self._process is not None:
             raise CodexError("Codex ya se había iniciado.")
-        try:
-            self._process = await asyncio.create_subprocess_exec(
+        spawn = asyncio.ensure_future(
+            asyncio.create_subprocess_exec(
                 *argv,
                 env=dict(env),
                 cwd=cwd,
@@ -83,6 +84,15 @@ class CodexClient:
                 limit=MAX_LINE_BYTES,
                 start_new_session=True,  # `codex` is a Node launcher of the real program: killed as a group
             )
+        )
+        try:
+            self._process = await asyncio.shield(spawn)
+        except asyncio.CancelledError:  # it is being started: wait for it and end it with its whole group
+            with contextlib.suppress(OSError):
+                self._process = await spawn
+                self._signal(signal.SIGKILL)
+                await self._process.wait()
+            raise
         except OSError as error:
             raise CodexError(f"No se pudo abrir Codex: {error.strerror or error}") from None
         self._open = True
@@ -129,21 +139,23 @@ class CodexClient:
         self._open = False  # before anything: this end is expected
         for task in list(self._handlers):
             task.cancel()
-        if process.returncode is None:
-            process.stdin.close()
-            self._signal(signal.SIGTERM)
-            try:
-                await asyncio.wait_for(process.wait(), self._close_grace)
-            except TimeoutError:
-                pass
-        self._signal(signal.SIGKILL)  # what is left of the group, even if the launcher ended
+        try:
+            if process.returncode is None:
+                process.stdin.close()
+                self._signal(signal.SIGTERM)
+                try:
+                    await asyncio.wait_for(process.wait(), self._close_grace)
+                except TimeoutError:
+                    pass
+        finally:  # also when cancelled while waiting: nothing is left running and nobody keeps waiting
+            self._signal(signal.SIGKILL)  # what is left of the group, even if the launcher ended
+            self._fail_pending("Codex se cerró.")
         await process.wait()
         tasks = [task for task in (self._reader, self._errors, *self._handlers) if task is not None]
         for task in (self._reader, self._errors):
             if task is not None:
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._fail_pending("Codex se cerró.")
 
     def _signal(self, number: int) -> None:
         try:

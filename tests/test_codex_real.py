@@ -2,6 +2,7 @@
 a Responses API of our own on localhost. Nothing reaches OpenAI and no real key is read: the key helper is replaced by a
 command that prints a fake one. Skipped without Codex."""
 
+import asyncio
 import dataclasses
 import json
 import os
@@ -17,7 +18,8 @@ from claude_panel import config
 from claude_panel.core import chat_providers, codex_bridge, providers
 from claude_panel.core.codex_bridge import CodexBridge
 from claude_panel.core.images import prepare_image
-from claude_panel.core.tools import summarize_tool
+from claude_panel.core.memory import MemoryStore
+from claude_panel.core.tools import summarize_tool, with_context
 from claude_panel.system import codex_cli
 from codex_harness import Chat, stop_bridge
 from conftest import wait_for
@@ -237,3 +239,116 @@ def test_stop_with_a_card_open_runs_nothing_and_the_chat_goes_on(api, chat):
     chat.answer = True
     assert chat.turn("ahora sí") == "", chat.seen
     assert target.exists() and len(chat.of("finished")) == 2
+
+
+# ------------------------------------------------------------ memory (.pipeline/features/memoria-gpt.md)
+
+# the isolation of the review was only checked with this one (the chat takes older ones)
+needs_isolation = pytest.mark.skipif(
+    CODEX is None or tuple(int(n) for n in (codex_cli.version(CODEX) or "0.0.0").split(".")) < (0, 179, 0),
+    reason="hace falta Codex 0.179.0",
+)
+LEARNT = [{"key": "trabajo", "category": "trabajo", "text": "Es diseñador", "explicit": True}]
+
+
+class MemoryApi(Api):
+    """The model for the memory: the review gets its JSON; a chat gets one call to consultar_memoria, then «fin»."""
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.server.bodies.append(body)
+        self.server.authorizations.add(self.headers.get("authorization"))
+        items = body["input"]
+        number = len(self.server.bodies)
+        users = [i for i, item in enumerate(items) if item.get("type") == "message" and item.get("role") == "user"]
+        answered = any(item.get("type", "").endswith("_call_output") for item in items[users[-1] + 1 :])
+        if "módulo de memoria" in json.dumps(items, ensure_ascii=False):
+            text = json.dumps(LEARNT, ensure_ascii=False)
+        elif answered or not self.server.consult:
+            text = "fin"
+        else:
+            text = None
+        if text is None:
+            done = {"type": "function_call", "name": "consultar_memoria", "call_id": f"call-{number}"}
+            done["arguments"] = json.dumps({"tema": "ana"})
+        else:
+            done = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
+        done["id"] = f"item-{number}"
+        streamed = []
+        if text is not None:
+            streamed = [
+                {"type": "response.output_item.added", "output_index": 0, "item": {**done, "content": []}},
+                {"type": "response.output_text.delta", "item_id": done["id"], "output_index": 0, "content_index": 0},
+            ]
+            streamed[1]["delta"] = text
+        usage = {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18}
+        events = [
+            {"type": "response.created", "response": {"id": f"resp-{number}"}},
+            *streamed,
+            {"type": "response.output_item.done", "output_index": 0, "item": done},
+            {"type": "response.completed", "response": {"id": f"resp-{number}", "usage": usage}},
+        ]
+        out = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
+@pytest.fixture
+def memory_api(api, tmp_path, monkeypatch):
+    api.RequestHandlerClass = MemoryApi
+    api.consult = False
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # anything that is not the fake API goes nowhere
+    monkeypatch.setattr(config, "CACHE_DIR", tmp_path / "cache")
+    return api
+
+
+def tools_of(body: dict) -> list:
+    """The tools of a request: the top ones and those announced inside the input (the newest models)."""
+    found = list(body.get("tools") or [])
+    for item in body.get("input", []):
+        if item.get("type") == "additional_tools":
+            found += item.get("tools") or []
+    return found
+
+
+@needs_isolation
+def test_c3_the_review_reaches_the_model_with_no_tools_at_all(memory_api, local_provider, chat, tmp_path):
+    """C1, C2 and C3 with the real app-server: it reads the chat of another process and asks with an empty list."""
+    from claude_panel.core import codex_review
+
+    store = MemoryStore(tmp_path / "memoria.json")
+    typed = "Recuerda que soy diseñador"
+    assert chat.turn(with_context("Ventana: Banco", typed)) == "", chat.seen
+    session = chat.bridge.session_id
+    chat.bridge.suspend()
+    (config.CODEX_HOME / "AGENTS.md").write_text("MARCA-DE-AGENTS")
+    before = len(memory_api.bodies)
+    run = codex_review.review(session, store, local_provider)
+    assert asyncio.run(asyncio.wait_for(run, 90)) == ["Es diseñador"]
+    (body,) = memory_api.bodies[before:]
+    assert tools_of(body) == []
+    assert body["model"] == local_provider.small_model
+    sent = json.dumps(body["input"], ensure_ascii=False)
+    assert typed in sent and "Banco" not in sent and "MARCA-DE-AGENTS" not in sent
+    assert store.reviewed_count(session) == 1
+    assert memory_api.authorizations == {f"Bearer {FAKE_KEY}"}
+    for path in config.CODEX_HOME.rglob("*"):
+        assert not path.is_file() or FAKE_KEY.encode() not in path.read_bytes(), path
+
+
+@needs_isolation
+def test_c7_consultar_memoria_goes_and_comes_back(memory_api, chat, tmp_path):
+    memory_api.consult = True
+    store = MemoryStore(tmp_path / "memoria.json")
+    store.apply([{"key": "ana", "category": "personas", "text": "Ana es su jefa"}])
+    chat.bridge.memory = store
+    assert chat.turn("¿quién es Ana?") == "", chat.seen
+    assert not chat.of("permission_requested")  # it only reads
+    assert any(tool.get("name") == "consultar_memoria" for tool in tools_of(memory_api.bodies[0]))
+    outputs = [item for item in memory_api.bodies[-1]["input"] if item.get("type") == "function_call_output"]
+    assert "Ana es su jefa" in json.dumps(outputs, ensure_ascii=False)
+    assert "".join(a[0] for a in chat.of("text_delta")) == "fin"

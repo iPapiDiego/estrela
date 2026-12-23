@@ -16,6 +16,10 @@ request, so a test can change it between turns:
 - `interrupt`: «ignore» (no answer) or «fail» (an error).
 - `account`: the account/read result, or null for a signed-out client. `accountErrors` and `deferAccount`
   are keyed by method. Tests release a deferred reply and send notifications with the fake/account/* methods.
+- `history`: the turns thread/turns/list gives for each thread id; `pageSize` cuts them in pages with a cursor.
+- `review`: what an EPHEMERAL thread does (the memory review; the chats are never ephemeral): `answer` is the text of
+  the model, `steps` go before it (same steps as above), `approvalPolicy` and `approvalsReviewer` what thread/start
+  answers. Besides the steps above, `["hold", path]` waits until that file exists.
 
 What it receives (and how it was started) goes to FAKE_CODEX_LOG, one JSON object per line. With `--version` it
 prints FAKE_CODEX_VERSION.
@@ -64,6 +68,7 @@ class Server:
         self.logins = 0
         self.account_signed_out = False
         self.account_replies: dict[str, tuple[dict, object, str]] = {}
+        self.ephemeral: set[str] = set()  # threads of a memory review
 
     def send(self, message: dict) -> None:
         sys.stdout.write(json.dumps(message) + "\n")
@@ -117,6 +122,9 @@ class Server:
                 return
             elif step[0] == "exit":
                 sys.exit(1)
+            elif step[0] == "hold":
+                while not os.path.exists(step[1]):
+                    time.sleep(0.01)
         self.complete("completed")
 
     def complete(self, status: str, error: dict | None = None) -> None:
@@ -125,8 +133,8 @@ class Server:
         self.notify("turn/completed", {"threadId": turn["threadId"], "turn": body})
 
 
-def thread_answer(server, message, thread_id):
-    plan = script()
+def thread_answer(server, message, thread_id, plan=None):
+    plan = script() if plan is None else plan
     server.reply(
         message,
         {
@@ -139,7 +147,45 @@ def thread_answer(server, message, thread_id):
 
 
 def thread_start(server, message):
-    thread_answer(server, message, f"thread-{os.getpid()}")
+    if (message.get("params") or {}).get("ephemeral"):
+        thread_id = f"review-{os.getpid()}"
+        server.ephemeral.add(thread_id)
+        thread_answer(server, message, thread_id, script().get("review", {}))
+    else:
+        thread_answer(server, message, f"thread-{os.getpid()}")
+
+
+def review_steps() -> list:
+    """A turn of the memory review, with the items a real one has: the message, the reasoning and the answer."""
+    plan = script().get("review", {})
+
+    def both(item_type, **fields):
+        item = {"type": item_type, "id": f"item-{item_type}", **fields}
+        return [["notify", "item/started", {"item": item}], ["notify", "item/completed", {"item": item}]]
+
+    answer = plan.get("answer", "[]")
+    return [
+        *both("userMessage", content=[]),
+        *both("reasoning", summary=[], content=[]),
+        *plan.get("steps", []),
+        ["notify", "item/started", {"item": {"type": "agentMessage", "id": "item-answer", "text": ""}}],
+        ["notify", "item/agentMessage/delta", {"itemId": "item-answer", "delta": answer}],
+        ["notify", "item/completed", {"item": {"type": "agentMessage", "id": "item-answer", "text": answer}}],
+    ]
+
+
+def thread_turns(server, message):
+    """A page of the turns of a thread, as `itemsView`, `sortDirection`, `limit` and `cursor` ask."""
+    plan, params = script(), message["params"]
+    turns = list(plan.get("history", {}).get(params["threadId"], []))
+    if params.get("sortDirection") != "asc":
+        turns.reverse()
+    if params.get("itemsView") != "full":
+        turns = [{**turn, "items": []} for turn in turns]
+    start = int(params.get("cursor") or 0)
+    size = min(params.get("limit") or 1000, plan.get("pageSize", 1000))
+    cursor = str(start + size) if start + size < len(turns) else None
+    server.reply(message, {"data": turns[start : start + size], "nextCursor": cursor, "backwardsCursor": None})
 
 
 def thread_resume(server, message):
@@ -156,7 +202,8 @@ def turn_start(server, message):
     server.turns += 1
     turn_id = f"turn-{server.turns}"
     thread_id = message["params"]["threadId"]
-    server.turn = {"id": turn_id, "threadId": thread_id, "steps": list(script().get("steps", [])), "asked": None}
+    steps = review_steps() if thread_id in server.ephemeral else list(script().get("steps", []))
+    server.turn = {"id": turn_id, "threadId": thread_id, "steps": steps, "asked": None}
     server.reply(message, {"turn": {"id": turn_id, "status": "inProgress", "items": []}})
     server.notify("turn/started", {"threadId": thread_id, "turn": {"id": turn_id, "status": "inProgress"}})
     server.go_on()
@@ -319,6 +366,7 @@ METHODS = {
     "stubborn": stubborn,
     "thread/start": thread_start,
     "thread/resume": thread_resume,
+    "thread/turns/list": thread_turns,
     "turn/start": turn_start,
     "turn/interrupt": turn_interrupt,
     "account/read": account_read,

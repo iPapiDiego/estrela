@@ -27,6 +27,7 @@ PROFILE_WORDS = 300
 PROMOTE_COUNT = 2  # chats that must repeat a fact before it goes up to the profile
 EXPIRE_DAYS = 60  # without being repeated
 MAX_FACTS = 200
+MAX_PENDING = 50  # chats waiting for a review: the newest ones
 PHONE_DIGITS = 9  # a run of this many digits (spaces and hyphens allowed) is a phone number
 FILE_NAME = "memoria.json"
 
@@ -144,7 +145,11 @@ def _words(text: str) -> int:
 
 
 class MemoryStore:
-    """The facts, which chats were reviewed up to where, and which are pending. Saves after every change."""
+    """The facts, which chats were reviewed up to where, and which are pending. Saves after every change.
+
+    The one store of the app is also what every review asks, whatever bridge or engine runs it: the switch of the
+    memory (`enabled`), who is reading each chat (`claim`) and whether everything was forgotten meanwhile.
+    """
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path is not None else config.MEMORY_DIR / FILE_NAME
@@ -152,7 +157,42 @@ class MemoryStore:
         self.reviewed: dict[str, int] = {}  # session id -> user messages already read
         self.pending: list[str] = []  # chats to review (the app closed before)
         self._lock = threading.RLock()
+        self._enabled = True  # the window sets it from the preferences: it is not saved here
+        self._claims: dict[str, bool] = {}  # chats being reviewed -> False once «Borrar todo» came meanwhile
+        self.clears = 0  # times «Borrar todo» was used: for a review that still waits for its turn
         self.load()
+
+    # -- the reviews
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @enabled.setter
+    def enabled(self, on: bool) -> None:
+        with self._lock:  # off: once this returns, no review keeps anything
+            self._enabled = bool(on)
+
+    def claim(self, session_id: str) -> bool:
+        """Take this chat for one review; False if another one has it. `release` it in every case."""
+        with self._lock:
+            if session_id in self._claims:
+                return False
+            self._claims[session_id] = True
+            return True
+
+    def release(self, session_id: str) -> None:
+        with self._lock:
+            self._claims.pop(session_id, None)
+
+    def apply_review(self, session_id: str, ops, messages: int) -> list[str]:
+        """Join what a review found and mark the chat read, in one step: neither turning the memory off nor
+        «Borrar todo» can slip in between. Off: nothing happens. Forgotten meanwhile: only the mark."""
+        with self._lock:
+            if not self.enabled:
+                return []
+            learned = self.apply(ops) if self._claims.get(session_id, True) else []
+            self.mark_reviewed(session_id, messages)
+            return learned
 
     # -- disk
     def load(self) -> None:
@@ -170,7 +210,8 @@ class MemoryStore:
                 else {}
             )
             pending = data.get("pending")
-            self.pending = [p for p in pending if isinstance(p, str)] if isinstance(pending, list) else []
+            pending = [p for p in pending if isinstance(p, str)] if isinstance(pending, list) else []
+            self.pending = pending[-MAX_PENDING:]
 
     @staticmethod
     def _fact(raw) -> Fact | None:
@@ -298,8 +339,11 @@ class MemoryStore:
             return True
 
     def clear(self) -> None:
-        """Forget everything the panel learned (the chats stay marked as read: they are not read again)."""
+        """Forget everything the panel learned (the chats stay marked as read: they are not read again, and what a
+        review under way finds is dropped)."""
         with self._lock:
+            self.clears += 1
+            self._claims = dict.fromkeys(self._claims, False)
             self.facts = []
             self.pending = []
             self.save()
@@ -316,8 +360,9 @@ class MemoryStore:
 
     def add_pending(self, session_id: str) -> None:
         with self._lock:
-            if session_id not in self.pending:
-                self.pending.append(session_id)
+            # not the chat of a review that «Borrar todo» overtook: it would bring back what was forgotten
+            if session_id not in self.pending and self._claims.get(session_id, True):
+                self.pending = [*self.pending, session_id][-MAX_PENDING:]
                 self.save()
 
     def drop_pending(self, session_id: str) -> None:

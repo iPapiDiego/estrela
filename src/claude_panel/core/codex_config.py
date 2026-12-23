@@ -75,6 +75,38 @@ def _table(path: Sequence[str], values: Mapping[str, object]) -> str:
     return header + "".join(f"{name} = {_value(value)}\n" for name, value in values.items())
 
 
+def _api_provider(provider: providers.Provider, helper: Sequence[str]) -> tuple[dict, dict]:
+    """(the entry of GPT by API in `model_providers`, its `auth` table)."""
+    entry = {
+        "name": "OpenAI API",  # not «OpenAI»: that name turns on what is only of the built-in provider
+        "base_url": provider.base_url,
+        "wire_api": "responses",
+    }
+    return entry, {"command": helper[0], "args": list(helper[1:]), "timeout_ms": _AUTH_TIMEOUT_MS}
+
+
+def cli_overrides(provider: providers.Provider, helper: Sequence[str] | None) -> list[str]:
+    """`-c key=value` flags that fix, for one process, where its messages go and how it gets its credential.
+
+    They win over config.toml, which the chat of the other GPT may rewrite while that process runs (the memory
+    review, core/codex_review.py).
+    """
+    _require_codex(provider)
+    values: dict[str, object] = {
+        "model_provider": API_PROVIDER_ID if provider.uses_key else "openai",
+        "cli_auth_credentials_store": "ephemeral" if provider.uses_key else "keyring",
+        "web_search": "disabled",
+    }
+    if provider.uses_key:
+        if not helper:
+            raise ValueError(f"{provider.id} needs the command of the key helper")
+        entry, auth = _api_provider(provider, helper)
+        prefix = f"model_providers.{API_PROVIDER_ID}"
+        values.update({f"{prefix}.{name}": value for name, value in entry.items()})
+        values.update({f"{prefix}.auth.{name}": value for name, value in auth.items()})
+    return [arg for key, value in values.items() for arg in ("-c", f"{key}={_value(value)}")]
+
+
 def config_toml(
     provider: providers.Provider,
     session_dir: str | Path,
@@ -106,13 +138,8 @@ def config_toml(
         _table(("shell_environment_policy",), {"ignore_default_excludes": False}),  # no *KEY*, *TOKEN*, *SECRET*
     ]
     if provider.uses_key:
-        entry = {
-            "name": "OpenAI API",  # not «OpenAI»: that name turns on what is only of the built-in provider
-            "base_url": provider.base_url,
-            "wire_api": "responses",
-            "supports_standalone_web_search": True,  # the newest models search this way, not as a hosted tool
-        }
-        auth = {"command": helper[0], "args": list(helper[1:]), "timeout_ms": _AUTH_TIMEOUT_MS}
+        entry, auth = _api_provider(provider, helper)
+        entry["supports_standalone_web_search"] = True  # the newest models search this way, not as a hosted tool
         tables.append(_table(("model_providers", API_PROVIDER_ID), entry))
         tables.append(_table(("model_providers", API_PROVIDER_ID, "auth"), auth))
     for name, argv in (mcp_servers or {}).items():

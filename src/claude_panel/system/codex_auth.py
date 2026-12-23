@@ -78,7 +78,8 @@ def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _account(result: dict) -> ChatGPTAccount | None:
+def account_from(result: dict) -> ChatGPTAccount | None:
+    """The ChatGPT account of an answer to account/read; None if signed out or signed in with something else."""
     data = result.get("account")
     if not isinstance(data, dict) or data.get("type") != "chatgpt":
         return None
@@ -160,7 +161,7 @@ class CodexAuth:
     async def _read(self) -> None:
         try:
             result = await self.client.request("account/read", {"refreshToken": True})
-            account = _account(result)
+            account = account_from(result)
         except (CodexError, AttributeError) as error:
             message = _error(error, _ACCOUNT_ERROR)
             self._set("signed_out" if message == EXPIRED else "error", message)

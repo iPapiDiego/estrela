@@ -181,6 +181,7 @@ class MainWindow(QWidget):
 
         self._model, self._effort = model, effort
         self.memory = MemoryStore()  # what the panel learned about the user (core/memory.py)
+        self.memory.enabled = self._memory_on()  # every review asks it, whatever bridge runs it
         self._learned: list[str] = []  # «Aprendí…» notes waiting for the answer in progress to end
         self._bridge = None  # created right after the window shows (see _ensure_bridge)
         self._retired: list = []  # bridges of the other engine that are still stopping: kept until they end
@@ -1194,8 +1195,8 @@ class MainWindow(QWidget):
     def _provider_texts(self) -> None:
         """Texts of Ajustes that name who answers (and what that provider cannot do)."""
         self.settings.set_provider(self._provider, self.composer.capabilities().images)
-        reviews = self._provider.engine == providers.CLAUDE_ENGINE
-        self.memory_section.set_provider_name(self._provider.name, reviews)
+        codex = self._provider.engine == providers.CODEX_ENGINE
+        self.memory_section.set_provider_name(self._provider.name, codex)
 
     def _show_welcome(self) -> None:
         can = self.composer.capabilities()
@@ -1731,11 +1732,7 @@ class MainWindow(QWidget):
     def _review_memory(self, chat_id: str | None) -> None:
         """The cheapest model of the chat's provider reads what the user wrote in it (nothing if the memory is off)."""
         if chat_id and self._bridge is not None and self._memory_on():
-            provider = chat_providers.provider_of(chat_id, self._modified.get(chat_id))
-            if provider is not None and provider.engine == providers.CODEX_ENGINE:
-                self.memory.drop_pending(chat_id)  # the chats of GPT are not reviewed yet (memory_review)
-            else:
-                self._bridge.review_memory(chat_id, provider)
+            self._bridge.review_memory(chat_id, chat_providers.provider_of(chat_id, self._modified.get(chat_id)))
 
     def _on_memory_idle(self) -> None:
         if self.composer.busy:
@@ -1746,16 +1743,16 @@ class MainWindow(QWidget):
     def _review_pending(self) -> None:
         """Chats left pending: each is read with the provider it was held with, never with the active one.
 
-        A chat of a provider whose key is gone (memory_review), of one nobody knows or of GPT (not reviewed yet) is
-        dropped, not sent anywhere.
+        A chat of a provider whose key is gone (memory_review, codex_review), of one nobody knows or of the ChatGPT
+        subscription (whose account held it is not kept on disk) is dropped, not sent anywhere.
         """
         if self._bridge is None or not self._memory_on():
             return
         records = chat_providers.records()
         for chat_id in list(self.memory.pending):
             chat_provider = chat_providers.provider_of(chat_id, None, records)
-            # recent and with no record, it could be of any provider; and GPT's are not reviewed yet
-            if chat_provider is None or chat_provider.engine == providers.CODEX_ENGINE:
+            # recent and with no record, it could be of any provider; a ChatGPT one, of any account
+            if chat_provider is None or chat_provider.chatgpt_login:
                 self.memory.drop_pending(chat_id)
             else:
                 self._bridge.review_memory(chat_id, chat_provider)
@@ -1776,6 +1773,7 @@ class MainWindow(QWidget):
 
     def _set_memory_enabled(self, on: bool) -> None:
         self._save_pref("memory_enabled", on)
+        self.memory.enabled = on  # also stops the reviews under way or queued, of retired bridges too
         if not on:
             self._learned.clear()
         if self._bridge is not None:
@@ -1818,10 +1816,17 @@ class MainWindow(QWidget):
             self._remember_position()
         if self._bridge is not None and not self._closed:
             self._closed = True
-            reviewable = self._memory_on() and self._provider.engine == providers.CLAUDE_ENGINE
+            reviewable = self._memory_on() and not self._provider.chatgpt_login  # who owns it is not kept
             if reviewable and (chat_id := self._current_chat_id()):
-                self.memory.add_pending(chat_id)  # not now (Haiku takes longer than the 3 s we have): next start
+                self.memory.add_pending(chat_id)  # not now (a review takes longer than the 3 s we have): next start
+            # imported only here: seldom needed
+            from claude_panel.core import codex_bridge, codex_review
+
+            # closing takes at most what closing a bridge of GPT did: the reviews only get what is left of it
+            end = time.monotonic() + codex_bridge.CONNECT_WAIT_S + codex_bridge.CLOSE_TIMEOUT_S
             self._bridge.close()
+            # the Codex of a review under way, of this bridge or of one let go
+            codex_review.stop_reviews(max(0.0, end - time.monotonic()))
 
     def closeEvent(self, e):
         self.shutdown()

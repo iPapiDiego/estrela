@@ -23,7 +23,7 @@ venv/bin/ruff check src tests scripts  # lint
 venv/bin/ruff format src tests scripts # formato
 venv/bin/pytest -q                     # pruebas rápidas (sin interfaz, offscreen)
 venv/bin/pytest -q -m ""               # todas, también las lentas (instaladores, hooks, self-test); es lo que corre CI
-                                       # las del Codex real (tests/test_codex_real.py) se saltan si no hay Codex 0.177.4 o más nuevo
+                                       # las del Codex real (tests/test_codex_real.py) se saltan si no hay Codex 0.177.4 o más nuevo (las de memoria, 0.179.0)
 venv/bin/pytest -q -m "" -n auto       # lo mismo repartido entre los núcleos (pytest-xdist), mucho más rápido
 CLAUDE_PANEL_SLOW_TESTS=1 venv/bin/pytest -q -m ui -n auto   # las de interfaz como en una máquina lenta (el CI de macOS)
 scripts/ci-local.sh                    # como CI aquí: venv temporal (Python 3.13 + PySide6 de PyPI), pytest -m "" -n auto con el DejaVu de tests/fonts y las de interfaz otra vez en modo lento; se corre antes de pedir un commit que toque la UI
@@ -95,7 +95,8 @@ queda lo que no se puede romper.
 
 - `src/claude_panel/core/`: lógica. **Nunca importa QtWidgets.** Con el SDK solo hablan `bridge.py` (la sesión),
   `tools_server.py` (el servidor MCP «panel», las herramientas `mcp__panel__*`), `history.py` (transcripciones) y
-  `memory_review.py` (el repaso de memoria; `memory.py` guarda los datos sin SDK).
+  `memory_review.py` (el repaso de memoria; `memory.py` guarda los datos sin SDK). Los chats de GPT no pasan por el SDK:
+  los repasa `codex_review.py`, y lo común a los dos repasos está en `memory_prompt.py`.
 - **Proveedores** (`core/providers.py`, sin Qt ni SDK): Claude (suscripción o API key), DeepSeek, Kimi, GLM y MiniMax, con el
   mismo SDK y la misma CLI; solo cambian el entorno de la CLI y el `apiKeyHelper` (`keyhelper.py`). Las keys, en «Reglas».
   Con un proveedor que no sea la suscripción de Claude no se consulta nada de claude.ai ni se muestra dinero. Las señales de uso
@@ -147,7 +148,9 @@ queda lo que no se puede romper.
   Las herramientas propias (`mcp__panel__*`) también pasan por `_ask_permission`: `active_context`
   (solo texto) cuenta como solo lectura y sigue ese mismo ajuste; `consultar_memoria` (lo que el panel recuerda del
   usuario, `core/tools.py:MEMORY_TOOLS`) también: solo lectura, sin tarjeta con `auto_read_only`, y con memoria apagada
-  responde «memoria apagada»; `look_at_screen` (captura) solo se
+  responde «memoria apagada»; con GPT es una herramienta dinámica del hilo (la única del panel que tiene; solo con Codex `REVIEW_MIN_VERSION` o más nuevo), Codex no pide
+  aprobación y el puente la pasa entera por `core/permissions.py:decide` (`CodexBridge._consult_memory`); cualquier otra
+  herramienta dinámica se deniega; `look_at_screen` (captura) solo se
   aprueba sin tarjeta con el modo acompañar encendido (el ojo, `ClaudeBridge.companion`).
   Las **acciones** (`type_text`, `press_keys` y `whatsapp_send`, `core/tools.py:ACTION_TOOLS`, que actúan en otras apps con
   `system/desktop_actions.py`) siempre muestran su tarjeta en Preguntar, con la frase de lo que van a hacer (`describe_tool`).
@@ -179,7 +182,12 @@ queda lo que no se puede romper.
   lo que queda hasta el `ResultMessage` y emite `finished("")` una vez, también si Detener llegó mientras se enviaba el mensaje. Esa
   espera tiene límite (`STOP_DRAIN_S`, 10 s; de inmediato si `interrupt()` falla): al vencer desconecta la CLI, deja `_client = None` (el
   siguiente turno reconecta) y termina el turno.
-  **Memoria:** el repaso (`core/memory_review.py`) no lee lo que el usuario no escribió (el resumen de compactación ni los mensajes
+  **Memoria:** todo repaso, del motor que sea, obedece al `MemoryStore` de la app: `enabled` (el interruptor, lo pone la
+  ventana), `claim`/`release` (un chat no se repasa dos veces a la vez) y `apply_review` (comprueba y guarda bajo el candado:
+  apagada o tras «Borrar todo» no guarda nada). No guardes lo de un repaso por otro camino. El repaso de GPT (`core/codex_review.py`) usa un Codex propio con un hilo aislado y sin herramientas
+  (comprobado en 0.179.0: no bajes `REVIEW_MIN_VERSION` sin repetirlo), rechaza sin tarjeta cualquier petición y se aborta ante
+  cualquier item que no sea charla; con ChatGPT confirma el titular antes de leer y **no renueva el token**; no escribe
+  `config.toml`. El repaso (`core/memory_review.py` o `codex_review.py`) no lee lo que el usuario no escribió (el resumen de compactación ni los mensajes
   pegados de más de `MAX_MESSAGE_CHARS`); un hecho solo es `explicit` (fijado en el perfil) si el usuario pidió recordarlo
   («recuerda que…»), y `MemoryStore.apply` descarta lo que parece una orden o nombra herramientas, permisos o comandos
   (`core/memory.py:looks_like_instruction`). El perfil va en el prompt de sistema de todos los chats: no lo ablandes.

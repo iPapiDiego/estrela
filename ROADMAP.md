@@ -43,15 +43,15 @@ servidor.
 
 ---
 
-## Versión 1.8.0 · GPT (sin publicar)
+## Versión 1.8.0 · GPT (publicada el 2026-12-15)
 
-### [ ] Fase 1: GPT por API key con Codex (hecha en el código; falta probarla y publicarla)
+### [ ] Fase 1: GPT por API key con Codex (publicada; falta probarla)
 - Motor Codex (`codex app-server`, lo instala el usuario; versión mínima 0.177.4) junto al de Claude: `core/codex_bridge.py`,
   `codex_client.py`, `codex_config.py`, `permissions.py` (reglas comunes) y `system/codex_cli.py`.
 - Proveedor «GPT (API key)» con `CODEX_HOME` propio, configuración endurecida, key solo en el llavero y todas las aprobaciones
   contestadas por el puente (rutas protegidas también en Bypass).
 - Detalle en `docs/arquitectura.md` («Motor Codex») y `docs/decisiones.md`. Notas en `docs/notas-version/1.8.0.md` y versión subida en `pyproject.toml`;
-  falta la etiqueta `v1.8.0` (`docs/publicar-version.md`).
+  publicada con la etiqueta `v1.8.0`.
 
 ### [ ] Por probar
 - Una cuenta real de OpenAI: turnos, catálogo de modelos tras la key, búsqueda web, imágenes y si una key restringida sin permiso
@@ -70,9 +70,11 @@ servidor.
   los límites, el consumo y el cierre de sesión. En Fedora hay que comprobar la integración con KWallet.
 
 ### [ ] Fase 3: lo que GPT todavía no tiene
-- Las herramientas del panel por MCP (stdio): el ojo, mirar la pantalla, actuar en otras apps, `crear_skill` y la memoria; y las skills.
+- Las herramientas del panel por MCP (stdio): el ojo, mirar la pantalla, actuar en otras apps y `crear_skill`; y las skills.
 - El historial (`thread/list`), con los mensajes al retomar.
-- El repaso de memoria con Codex.
+- [x] La memoria (2026-12-23, sin publicar): el repaso de los chats de GPT con Codex y `consultar_memoria`. El repaso pide
+  Codex 0.179.0. Falta probarla con una cuenta real (ChatGPT y API) y en Fedora, incluidos el llavero desde el proceso del
+  repaso y que no queden procesos.
 
 ### [ ] Mejoras
 - Solo lectura sin tarjeta también con zsh (macOS): hoy con GPT hasta un `ls` pregunta. `core/readonly.py` lee como bash.

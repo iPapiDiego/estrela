@@ -257,7 +257,8 @@ por probar, igual que GPT.
 
 ### GPT (con Codex)
 
-GPT funciona con **Codex**, el programa de OpenAI para la terminal, que instalas tú (versión **0.177.4** o más nueva):
+GPT funciona con **Codex**, el programa de OpenAI para la terminal, que instalas tú (versión **0.177.4** o más nueva; para que
+la memoria aprenda de tus chats de GPT hace falta la **0.179.0** o más nueva):
 
 ```bash
 npm install -g @openai/codex    # o, con Homebrew: brew install --cask codex
@@ -276,13 +277,21 @@ necesita actualizarse, Estrela ofrece **Volver a comprobar**.
 
 Con ChatGPT, pasa el cursor por «5 h» o «Semana» para ver cuándo se reinicia cada ventana si Codex devuelve la fecha.
 
+**La memoria funciona como con los demás proveedores:** al terminar un chat, GPT lee solo lo que tú escribiste y apunta lo
+que vale la pena, y en un chat puede consultar lo que recuerda de ti (los chats empezados antes de esto, no). Ten en cuenta:
+
+- El repaso y la consulta piden **Codex 0.179.0** o más nuevo. Con uno más antiguo el chat funciona, pero no se aprende de
+  él ni puede consultar tus notas (*Ajustes › Memoria* lo recuerda).
+- Con **ChatGPT**, un chat que sigue abierto al cerrar Estrela no se revisa: no se guarda en disco de qué cuenta es. Con API
+  key se revisa al abrirla de nuevo.
+- Mientras dura, unos segundos, hay un segundo proceso de Codex (~100 a 140 MB).
+
 Lo que **todavía no hace** con GPT:
 
 - El ojo, mirar la pantalla, escribir en otras apps ni mandar mensajes por WhatsApp. Adjuntar, pegar y capturar imágenes sí.
 - Skills, conectores MCP ni el modo Auto.
 - Sus chats aún no salen en el historial. GPT por API puede retomar el último hilo al abrir Estrela y sigue sin mostrar
   los mensajes anteriores. GPT con ChatGPT empieza un chat nuevo en cada apertura de Estrela.
-- No aprende nada nuevo de sus chats (lo que la memoria ya sabe de ti sí se le envía).
 
 Permisos con GPT:
 

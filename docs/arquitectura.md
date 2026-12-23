@@ -116,8 +116,8 @@ sequenceDiagram
   Al activarse la ventana, `wake()` reconecta en segundo plano con `resume`. Si se envía
   algo antes, `send()` reconecta solo. El estado muestra «en reposo».
 - **Reposo de la memoria:** `MainWindow._memory_idle` (10 min, de un solo disparo; se reinicia al enviar, al terminar una
-  respuesta y al activar la ventana) repasa el chat abierto con `ClaudeBridge.review_memory`, si la memoria está encendida
-  y Claude no está respondiendo (si lo está, espera otros 10 min). Al **cerrar** la app el chat solo queda pendiente en
+  respuesta y al activar la ventana) repasa el chat abierto con el `review_memory` del puente activo, si la memoria está encendida
+  y no hay una respuesta en curso (si lo está, espera otros 10 min). Al **cerrar** la app el chat solo queda pendiente en
   `memoria.json` (no se llama al modelo mientras se apaga); el siguiente arranque repasa los pendientes a los 5 s.
 - La parte de Python (Qt + SDK, ~130 MB) sigue viva mientras la app existe. Con icono en la bandeja o en la barra de
   menús, la ✕ solo oculta (macOS) o minimiza (Linux); solo «Salir» lo libera todo (ver «Barra de menús»). Sin icono, la ✕
@@ -132,17 +132,28 @@ No confundir con «Memoria: reposo y carga diferida» (la RAM de la app): esto e
   **notas**, personas, proyectos y preferencias. Un dato entra al perfil al verse en 2 repasos distintos, si el usuario pidió recordarlo
   («recuérdame…») o si lo corrigió en Ajustes › «Memoria automática» (`MemoryStore.edit` lo fija); hasta entonces está «en observación». El perfil se recorta a 300 palabras. Caduca a los 60
   días sin verse (salvo los fijados) y hay como máximo 200. No guarda secretos, correos ni teléfonos (`looks_secret`).
-- `core/memory_review.py` es el único módulo de memoria que habla con el SDK: una consulta al modelo pequeño del proveedor
+- `core/memory_review.py` es el único módulo de memoria que habla con el SDK (el de los chats de GPT es
+  `core/codex_review.py`, ver [Memoria con GPT](#memoria-con-gpt); lo que comparten, el prompt, los límites, los filtros y el
+  parseo, está en `core/memory_prompt.py`, sin SDK ni Qt): una consulta al modelo pequeño del proveedor
   del chat (`Provider.small_model`; con Claude, Haiku) (`tools=[]`,
   `max_turns=1`, sin guardar sesión, en `~/.cache/claude-panel/memory-review`) que lee **solo los mensajes del usuario** aún
   no leídos del chat y devuelve un JSON. Si falla (red, SDK, JSON inválido) el chat queda sin leer y **pendiente** para el
-  siguiente arranque.
+  siguiente arranque. Hay como máximo `MAX_PENDING` (50) pendientes: se quedan los más nuevos.
+- **Un solo almacén manda en todos los repasos**, sean del puente o del motor que sean (también uno ya retirado):
+  - `MemoryStore.enabled` es el interruptor. Lo pone la ventana al arrancar y al cambiarlo (no se guarda en
+    `memoria.json`: es la preferencia `memory_enabled`). El repaso lo mira al empezar o al obtener su turno, justo antes de
+    mandar nada al modelo y al guardar. Lo que no se repasa queda sin leer y, si estaba pendiente, sigue pendiente.
+  - `claim` / `release`: un chat no se repasa dos veces a la vez; el segundo intento no hace nada. Así un dato visto en un
+    solo repaso no sube al perfil.
+  - `apply_review` comprueba el interruptor y «Borrar todo» y guarda en un solo paso bajo el candado. Lo que encuentra un
+    repaso que estaba en curso al borrar se descarta (el chat queda leído y no vuelve a pendientes); uno que esperaba turno
+    en `CodexBridge` ya no se hace.
 - **Defensas** (el perfil va al prompt de sistema de todos los chats): el repaso no lee el resumen de una compactación ni los
   mensajes de más de `MAX_MESSAGE_CHARS` (1500, un texto pegado); un dato solo se fija (`explicit`) si algún mensaje pidió
   recordarlo («recuerda que…»); y `MemoryStore.apply` descarta lo que parece una orden o nombra herramientas, permisos o
   comandos (`core/memory.py:looks_like_instruction`).
 - `ClaudeBridge` añade el perfil al prompt del sistema como datos, no órdenes, y expone `consultar_memoria` (ver
-  «Herramientas propias»). Emite `memory_learned(texto)` y la ventana muestra la nota «Aprendí: …» (o «Aprendí del chat
+  «Herramientas propias»); `CodexBridge` hace lo mismo con sus instrucciones y una herramienta dinámica. Los dos emiten `memory_learned(texto)` y la ventana muestra la nota «Aprendí: …» (o «Aprendí del chat
   anterior: …»), esperando a que termine la respuesta en curso.
 - `MainWindow` repasa el chat anterior en «Nuevo chat», al abrir otro chat, al cambiar de cuenta o de proveedor, a los 10 min de reposo
   y los pendientes al arrancar. Con la memoria apagada (Ajustes › «Memoria automática», preferencia `memory_enabled`, por
@@ -381,7 +392,7 @@ flowchart LR
   (la app solo tenía Claude); si es posterior, el proveedor es desconocido: la lista dice «proveedor desconocido» y al retomarlo la
   app sigue con el proveedor activo y lo avisa con una nota (lo más sencillo; el último chat no se reabre solo). Un chat solo se
   retoma con su proveedor (Claude por suscripción y por API key comparten chats).
-- **Repaso de memoria** (`core/memory_review.py`): con el modelo pequeño del proveedor **del chat**, esfuerzo bajo (salvo con Claude,
+- **Repaso de memoria** (`core/memory_review.py`; los chats de GPT, `core/codex_review.py`): con el modelo pequeño del proveedor **del chat**, esfuerzo bajo (salvo con Claude,
   que sigue con `haiku` sin esfuerzo), su entorno y su helper de key. Un repaso pendiente de un chat de otro proveedor se envía a
   ese proveedor si su key sigue en el llavero; si no está, se descarta (nunca va al proveedor activo), y con el llavero bloqueado
   queda pendiente. Un chat pendiente sin anotación de proveedor se descarta.
@@ -450,7 +461,8 @@ flowchart LR
   5. Si hay que preguntar: en Plan se deniega, en Aceptar ediciones los parches pasan y el resto muestra la tarjeta.
 
   Nunca responde `acceptForSession` ni `acceptWithExecpolicyAmendment`. Escribir en un comando abierto, pedir permisos de red o de
-  disco, las preguntas al usuario, las herramientas dinámicas y cualquier petición desconocida se deniegan y se avisa. No hay modo
+  disco, las preguntas al usuario, las herramientas dinámicas que no sean `consultar_memoria` ([Memoria con GPT](#memoria-con-gpt))
+  y cualquier petición desconocida se deniegan y se avisa. No hay modo
   Auto. La tarjeta de un comando enseña el guion (sin el `bash -lc` que lo envuelve) y la carpeta si no es la de la sesión.
 - **La shell es la de la cuenta.** Codex no deja elegirla: en macOS es zsh, y `core/readonly.py` lee como bash, así que solo se
   aprueba solo lo de solo lectura si Codex usa `bash` o `sh`. **Con GPT en macOS hasta un `ls` muestra tarjeta.**
@@ -486,9 +498,51 @@ flowchart LR
   `usedPercent` directamente y usa `resetsAt` para el texto de cada ventana. Una ventana ausente queda sin datos.
   El chat funciona aunque falle la lectura de límites. Las barras se limpian al cambiar de cuenta, proveedor o cliente.
 - **Instrucciones:** van como `developerInstructions`: quién es (GPT, de OpenAI), las de la app, el perfil de la memoria, las
-  carpetas de nube y que en esta versión no hay herramientas del panel.
-- **Lo que falta:** el ojo y mirar la pantalla, las herramientas del panel (`mcp__panel__*`), las skills, los conectores
-  MCP, el historial y el repaso de memoria. Adjuntar, pegar y capturar está disponible en todos los modelos ofrecidos.
+  carpetas de nube, que en esta versión no hay herramientas del panel y que `consultar_memoria` se use solo si está entre sus
+  herramientas (un chat empezado antes no la tiene).
+- **Lo que falta:** el ojo y mirar la pantalla, las demás herramientas del panel (`mcp__panel__*`), las skills, los conectores
+  MCP y el historial. Adjuntar, pegar y capturar está disponible en todos los modelos ofrecidos.
+
+### Memoria con GPT
+
+El mismo almacén y las mismas defensas que con Claude ([Memoria automática](#memoria-automática-del-usuario)).
+
+**El repaso** (`core/codex_review.py`, sin SDK ni Qt; `memory_review.review` le pasa los chats del motor `codex`):
+
+- Usa un `codex app-server` **propio y de corta vida**: el de la ventana se reinicia en cada chat nuevo y se suspende a los
+  5 min, antes del repaso de los 10. Corre **uno a la vez en toda la app**, cierra su proceso siempre (fallo, tiempo agotado de
+  120 s contando la espera de su turno, cancelación, `close`, `retire` y al salir, con `stop_reviews`) y en reposo no deja procesos ni timers.
+  Al salir, `stop_reviews` solo espera lo que le sobre del plazo de cierre del puente (`CONNECT_WAIT_S` +
+  `CLOSE_TIMEOUT_S`, 8 s): cerrar no tarda más por los repasos. Sin tiempo, los cancela igual sin esperar.
+- El proveedor, la dirección, la credencial y `web_search="disabled"` van por `-c` (`codex_config.cli_overrides`), que gana a
+  `config.toml`: el chat abierto puede reescribirlo para el otro GPT mientras tanto. El repaso **no escribe** `config.toml`.
+  La key no va en argv ni en el entorno: `-c` solo nombra el keyhelper.
+- **Titular (ChatGPT):** antes de leer o mandar nada, `account/read` tiene que dar la misma cuenta que tenía el chat (la que
+  `CodexBridge.review_memory` toma en el momento de la llamada); si no se puede confirmar, se descarta. Va con
+  `refreshToken: false`: el Codex del chat puede estar renovando el token y dos procesos a la vez pueden invalidar la sesión.
+  **Riesgo que queda:** si el token ha caducado justo entonces, el propio Codex del repaso puede renovarlo al hacer su petición;
+  desde la app no se puede impedir.
+- Lee el chat con `thread/turns/list` en páginas de 5 turnos (con capturas, una página es una línea de varios MB). Solo cuentan
+  las partes de tipo `text` de cada `userMessage`; el resumen de una compactación no sale en los items. Un chat que Codex ya no
+  tiene («thread not loaded») se quita de pendientes.
+- Pregunta en un hilo **aislado y efímero** (`isolatedDynamicTools`, `environments: []`, instrucciones propias, sandbox
+  `read-only`): el modelo no recibe ninguna herramienta, ni el MCP, ni `AGENTS.md`, ni skills, y el hilo no se guarda. Si Codex
+  no contesta `untrusted` y `user`, no se manda el turno. Cualquier petición del servidor se rechaza **sin tarjeta**, y una
+  petición o un item que no sea `userMessage`, `reasoning` o `agentMessage` aborta el repaso sin aplicar nada.
+- El aislamiento solo está comprobado en **Codex 0.179.0** (`REVIEW_MIN_VERSION`): con uno anterior no se repasa, y
+  Ajustes › «Memoria automática» lo dice siempre que el proveedor es GPT. La versión se pregunta una vez por archivo
+  (`codex_cli.cached_version`, por ruta y fecha; la comparte con el chat), no una por cada pendiente.
+- **Si falla**, el chat queda sin leer. Con API key queda además pendiente para el siguiente arranque; uno de ChatGPT no, porque
+  el titular no se guarda en disco (lo intenta el siguiente repaso del mismo chat). Al cerrar la app, el chat de `gpt-api`
+  abierto queda pendiente y se repasa al arrancar, sea cual sea el proveedor activo.
+- **Coste:** un proceso de ~100 a 140 MB durante unos segundos (medido en macOS contra una API falsa).
+
+**`consultar_memoria`** es una herramienta dinámica (`dynamicTools`) que se declara en `thread/start`, solo con un Codex
+**0.179.0** o más nuevo (con uno anterior el chat arranca sin ella, como antes de tenerla); `thread/resume` la
+conserva y no admite añadirla a un hilo que no la tenía. Codex **no pide aprobación** para ellas: todo el permiso está en
+`CodexBridge._consult_memory`, que pasa la llamada por `core/permissions.py:decide` como `mcp__panel__consultar_memoria` (sin
+tarjeta con `auto_read_only`; en Plan sin ese ajuste se deniega) y vuelve a comprobar que el turno sigue vigente antes de
+contestar. Nombre, descripción, esquema y respuestas son los de Claude (`core/tools.py`).
 
 ## Permisos
 
@@ -601,7 +655,7 @@ llama a `can_use_tool` también para las herramientas MCP, así que deciden en `
 |---|---|---|
 | `mcp__panel__active_context` | Una línea: app, título y carpeta o URL | Pasa sin tarjeta como solo lectura (`auto_read_only`); con ese ajuste apagado, pregunta |
 | `mcp__panel__look_at_screen` | Captura de la ventana activa o la pantalla (JPEG, 1568 px de lado como máximo) | Pasa sin tarjeta **solo** en modo acompañar (`companion`); si no, tarjeta «Estrela quiere ver tu escritorio» |
-| `mcp__panel__consultar_memoria` | Lo que el panel recuerda del usuario (`core/memory.py`), opcionalmente de un `tema`; con la memoria apagada responde «memoria apagada» | Pasa sin tarjeta como solo lectura (`auto_read_only`); con ese ajuste apagado, pregunta |
+| `mcp__panel__consultar_memoria` | Lo que el panel recuerda del usuario (`core/memory.py`), opcionalmente de un `tema`; con la memoria apagada responde «memoria apagada». La única que también tiene GPT ([Memoria con GPT](#memoria-con-gpt)) | Pasa sin tarjeta como solo lectura (`auto_read_only`); con ese ajuste apagado, pregunta |
 | `mcp__panel__crear_skill` | Escribe un `SKILL.md` propio del usuario en `~/.config/claude-panel/skills/` (nunca scripts) | **Siempre** una tarjeta, también en Auto y Bypass: el handler la pide con `ClaudeBridge.confirm` y `_ask_permission` la deja pasar para no duplicarla |
 | `mcp__panel__type_text`, `press_keys`, `whatsapp_send` | Actúan en otras apps (`system/desktop_actions.py`); `whatsapp_send` devuelve además una captura de la ventana | **Siempre** una tarjeta con la frase de la acción («Enviar a Jimmy por WhatsApp: «…»»); ni el modo acompañar ni `auto_read_only` las aprueban. Pasan solas solo en Auto y Bypass |
 

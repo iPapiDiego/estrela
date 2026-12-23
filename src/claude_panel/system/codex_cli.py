@@ -21,7 +21,8 @@ MISSING_MESSAGE = (
 )
 
 
-def _numbers(version: str) -> tuple[int, ...]:
+def version_numbers(version: str) -> tuple[int, ...]:
+    """The numbers of the version inside this text; () when there is none (older than any)."""
     return tuple(int(part) for part in _VERSION.search(version).group().split(".")) if _VERSION.search(version) else ()
 
 
@@ -36,7 +37,9 @@ def find_codex() -> Path | None:
         return Path(found)
     home = Path.home()
     folders = [*(Path(folder) for folder in SYSTEM_DIRS), home / ".local/bin", home / ".npm-global/bin"]
-    nvm = sorted((home / ".nvm/versions/node").glob("v*/bin"), key=lambda p: _numbers(p.parent.name), reverse=True)
+    nvm = sorted(
+        (home / ".nvm/versions/node").glob("v*/bin"), key=lambda p: version_numbers(p.parent.name), reverse=True
+    )
     return next((folder / "codex" for folder in (*folders, *nvm) if _runs(folder / "codex")), None)
 
 
@@ -67,8 +70,21 @@ def version(codex: Path) -> str:
     return found.group() if done.returncode == 0 and found else ""
 
 
+_versions: dict[tuple[Path, int], str] = {}  # (codex, its date) -> what it said
+
+
+def cached_version(codex: Path) -> str:
+    """`version()`, asked once per file (its path and date): it starts Node. One that does not say is asked again.
+    Blocks: not for the UI."""
+    stamp = (codex, codex.stat().st_mtime_ns)
+    found = _versions.get(stamp) or version(codex)
+    if found:
+        _versions[stamp] = found
+    return found
+
+
 def is_supported(found: str) -> bool:
-    return _numbers(found) >= _numbers(MIN_VERSION)
+    return version_numbers(found) >= version_numbers(MIN_VERSION)
 
 
 def outdated_message(found: str, codex: Path) -> str:

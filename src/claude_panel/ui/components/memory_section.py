@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from claude_panel.core.codex_review import REVIEW_MIN_VERSION
 from claude_panel.core.memory import CATEGORIES, PROFILE_CATEGORIES, Fact
 from claude_panel.theme.fonts import pt
 from claude_panel.ui.components.memory_dialog import MemoryEditDialog
@@ -11,6 +12,7 @@ from claude_panel.ui.helpers import AccentIcon, clear_layout
 CONFIRM_MS = 4000  # the second click of «Borrar todo» must come within this time
 EMPTY = "Todavía no sé nada de ti. Lo voy aprendiendo de tus chats, sin guardar contraseñas."
 OBSERVING = "en observación"  # seen once: it goes up to the profile when it is repeated (or corrected)
+CODEX_NEEDED = f"Para aprender de tus chats hace falta Codex {'.'.join(map(str, REVIEW_MIN_VERSION))} o más nuevo."
 
 
 class _FactRow(QWidget):
@@ -78,8 +80,10 @@ class MemorySection(QFrame):
         self.enabled.toggled.connect(self.enabled_changed.emit)
         self.col.addWidget(self.enabled)
         self._intro = self._muted("")
-        self.set_provider_name("Claude")
         self.col.addWidget(self._intro)
+        self._codex_needed = self._muted(CODEX_NEEDED)
+        self.col.addWidget(self._codex_needed)
+        self.set_provider_name("Claude")  # once both are in the card: showing a loose widget would open a window
         self.rows = QVBoxLayout()
         self.rows.setSpacing(4)
         self.col.addLayout(self.rows)
@@ -102,20 +106,14 @@ class MemorySection(QFrame):
         self.texts: dict[str, str] = {}
         self.set_facts([])
 
-    def set_provider_name(self, name: str, reviews: bool = True) -> None:
-        """Whoever reads the chats is the provider in use: its name, and the data goes to it. `reviews`: False for
-        one whose chats are not read yet (GPT), which still gets what is already known."""
-        if reviews:
-            text = (
-                f"Al terminar un chat, {name} lee solo lo que tú escribiste y apunta a qué te dedicas, qué "
-                "programas usas y tu rutina. Nunca guarda contraseñas ni claves. Apágala y deja de aprender."
-            )
-        else:
-            text = (
-                f"Los chats de {name} todavía no se revisan: no se aprende nada de ellos. Lo que ya se sabe de ti "
-                "sí se le envía. Apágala y no se envía."
-            )
-        self._intro.setText(text)
+    def set_provider_name(self, name: str, codex: bool = False) -> None:
+        """Whoever reads the chats is the provider in use: its name, and the data goes to it. With one of Codex
+        (GPT) it also says which Codex that takes."""
+        self._codex_needed.setVisible(codex)
+        self._intro.setText(
+            f"Al terminar un chat, {name} lee solo lo que tú escribiste y apunta a qué te dedicas, qué "
+            "programas usas y tu rutina. Nunca guarda contraseñas ni claves. Apágala y deja de aprender."
+        )
 
     @staticmethod
     def _muted(text: str) -> QLabel:

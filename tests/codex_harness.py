@@ -1,6 +1,6 @@
 """A CodexBridge for the tests, running against tests/fake_codex.py: its signals are collected and the fake is
 told what to do through its script and its log. The fixtures are used by test_codex_bridge.py and
-test_codex_permissions.py."""
+test_codex_permissions.py, and by the tests of the memory (test_codex_review.py, test_codex_memory.py)."""
 
 import asyncio
 import json
@@ -83,13 +83,42 @@ class Fake:
 
     def play(self, *steps, **options) -> None:
         """What the next turns do (see fake_codex.py)."""
-        self.script = {**self.script, **options, "steps": list(steps)}
-        self.script_file.write_text(json.dumps(self.script))
+        self.set(**options, steps=list(steps))
+
+    def set(self, **options) -> None:
+        """Change the script and leave the rest of it. Written at once or not at all: a fake may be reading it."""
+        self.script = {**self.script, **options}
+        partial = self.script_file.with_suffix(".tmp")
+        partial.write_text(json.dumps(self.script))
+        partial.replace(self.script_file)
+
+    def history(self, thread_id: str, *turns: list[dict]) -> None:
+        """What thread/turns/list gives for this thread; each turn is a list of items."""
+        listed = [{"id": f"past-{n}", "status": "completed", "items": items} for n, items in enumerate(turns)]
+        self.set(history={**self.script.get("history", {}), thread_id: listed})
+
+    def processes(self) -> list[dict]:
+        """How each fake process was started, with «messages»: what that one received."""
+        found = {e["pid"]: {**e, "messages": []} for e in self.entries() if "argv" in e}
+        for entry in self.entries():
+            if "message" in entry:
+                found[entry["pid"]]["messages"].append(entry["message"])
+        return list(found.values())
+
+    def reviewers(self) -> list[dict]:
+        """The processes of a memory review: those that did not start or take up a chat."""
+
+        def chats(message):
+            method, params = message.get("method"), message.get("params") or {}
+            return method == "thread/resume" or (method == "thread/start" and not params.get("ephemeral"))
+
+        return [p for p in self.processes() if not any(chats(m) for m in p["messages"])]
 
     def entries(self) -> list[dict]:
         if not self.log_file.exists():
             return []
-        return [json.loads(line) for line in self.log_file.read_text().splitlines()]
+        lines = self.log_file.read_text().split("\n")[:-1]  # a line a fake is still writing is left for later
+        return [json.loads(line) for line in lines]
 
     def received(self, method: str) -> list[dict]:
         """The params of each request or notification with this method."""
@@ -175,6 +204,16 @@ class Chat:
     def settle(self) -> None:
         """Let what is queued on the loop of the bridge run."""
         asyncio.run_coroutine_threadsafe(asyncio.sleep(0.05), self.bridge._loop).result(5)
+
+
+def user_item(*content) -> dict:
+    """A userMessage as Codex keeps it: each part is a text or the dict of another kind of content."""
+    parts = [{"type": "text", "text": c, "text_elements": []} if isinstance(c, str) else c for c in content]
+    return {"type": "userMessage", "id": "item-user", "clientId": None, "content": parts}
+
+
+def agent_item(text: str) -> dict:
+    return {"type": "agentMessage", "id": "item-agent", "text": text}
 
 
 def wait_until(condition, seconds: float = 10) -> None:

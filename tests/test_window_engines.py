@@ -474,14 +474,14 @@ def test_back_in_claude_the_eye_and_its_hint_return(engines):
     assert win.settings._screen_off.isHidden()
 
 
-def test_ajustes_does_not_offer_gpt_the_connectors_or_a_memory_review(engines):
+def test_ajustes_does_not_offer_gpt_the_connectors_and_says_its_chats_are_reviewed(engines):
     win = engines({"provider": "gpt-api"})
     win._ensure_bridge()
     assert "todavía no se usan conectores" in win.settings._mcp_note.text()
     win.settings.show_mcp(None)  # what CodexBridge answers
     assert win.settings._mcp.text() == "No hay conectores."
     intro = win.memory_section._intro.text()
-    assert "todavía no se revisan" in intro and "GPT (API key)" in intro
+    assert "Al terminar un chat, GPT (API key) lee" in intro and "todavía no se revisan" not in intro
     win._switch_provider("claude")
     win.settings.show_mcp(None)
     assert "No pude consultar" in win.settings._mcp.text()
@@ -499,20 +499,20 @@ def test_the_dialog_of_gpt_says_the_data_goes_to_openai(qapp, provider):
     assert all(f"<li>{line}</li>" in items for line in dialog.limits)
 
 
-# ------------------------------------------------------------ memory: the chats of GPT are not reviewed yet
-def test_a_chat_of_gpt_is_not_reviewed_and_is_not_left_pending(engines):
+# ------------------------------------------------------------ memory: the chats of GPT are reviewed too
+def test_a_chat_of_gpt_is_reviewed_by_its_bridge_after_the_idle_time(engines):
     win = engines({"provider": "gpt-api"})
     bridge = win._ensure_bridge()
     asked = []
-    bridge.review_memory = lambda *args: asked.append(args)
+    bridge.review_memory = lambda chat_id, provider=None: asked.append((chat_id, provider))
     chat_providers.remember(CHAT, "gpt-api")
     bridge.session_id = CHAT
     win.memory.add_pending(CHAT)
     win._on_memory_idle()
-    assert asked == [] and win.memory.pending == []
+    assert asked == [(CHAT, providers.GPT_API)] and win.memory.pending == [CHAT]  # until it is really read
 
 
-def test_pending_chats_of_gpt_are_dropped_and_the_others_reviewed(engines):
+def test_pending_chats_of_gpt_by_api_and_the_others_are_reviewed(engines):
     win = engines()
     claude = win._ensure_bridge()
     chat_providers.remember(CHAT, "claude")
@@ -520,24 +520,29 @@ def test_pending_chats_of_gpt_are_dropped_and_the_others_reviewed(engines):
     win.memory.add_pending(CHAT)
     win.memory.add_pending("22222222-bbbb")
     win._review_pending()
-    assert claude.reviews == [CHAT] and win.memory.pending == [CHAT]
+    assert claude.reviews == [CHAT, "22222222-bbbb"] and claude.review_providers == ["claude", "gpt-api"]
+    assert win.memory.pending == [CHAT, "22222222-bbbb"]
 
 
-def test_leaving_a_chat_of_gpt_does_not_ask_claude_to_read_it(engines, codex):
+def test_leaving_a_chat_of_gpt_asks_its_own_bridge_to_read_it(engines, codex):
     win = engines({"provider": "gpt-api"})
     bridge = win._ensure_bridge()
+    asked = []
+    bridge.review_memory = lambda chat_id, provider=None: asked.append((chat_id, provider))
     chat_providers.remember(CHAT, "gpt-api")
     bridge.session_id = CHAT
     win._switch_provider("claude")
-    assert win._bridge.reviews == []
+    assert asked == [(CHAT, providers.GPT_API)] and win._bridge.reviews == []
 
 
-def test_closing_the_app_on_a_chat_of_gpt_leaves_nothing_pending(engines):
-    win = engines({"provider": "gpt-api"})
+@pytest.mark.parametrize(("provider_id", "pending"), [("gpt-api", [CHAT]), ("gpt", [])])
+def test_closing_the_app_on_a_chat_of_gpt_leaves_pending_only_the_one_by_api(engines, codex, provider_id, pending):
+    win = engines({"provider": provider_id})
     bridge = win._ensure_bridge()
+    chat_providers.remember(CHAT, provider_id)
     bridge.session_id = CHAT
     win.shutdown()
-    assert win.memory.pending == []
+    assert win.memory.pending == pending
 
 
 # ------------------------------------------------------------ the chats of GPT

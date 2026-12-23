@@ -215,7 +215,7 @@ def test_the_memory_profile_goes_in_the_instructions(fake):
     assert "Vive en Lima" in fake.received("thread/start")[0]["developerInstructions"]
     chat.bridge.memory_enabled = False
     assert chat.bridge.recall("Ana") is None
-    chat.bridge.review_memory(chat.bridge.session_id)  # phase 1: nothing is reviewed
+    chat.bridge.review_memory(chat.bridge.session_id)  # memory off: nothing is reviewed
 
 
 def test_the_companion_mode_sends_what_is_in_front(fake, monkeypatch):

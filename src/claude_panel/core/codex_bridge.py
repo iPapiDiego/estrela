@@ -4,6 +4,9 @@ It has the signals, the public attributes and the public methods of ClaudeBridge
 to either one the same way. Like it, it runs an asyncio loop in a daemon thread and talks to the UI only through Qt
 signals; the process is closed by `suspend()` and the chat is taken up again with `thread/resume`.
 
+MEMORY. The chats are reviewed by core/codex_review.py, in a Codex of its own, and `consultar_memoria` is a
+dynamic tool of each new thread that this bridge answers, with the rules of core/permissions.py.
+
 PERMISSIONS. Codex always runs with the approval policy «untrusted», Bypass included: it asks before every command
 and every patch, and this bridge answers each request (`_on_request`). Codex does not go on if a chat does not come
 back in that mode (`_open_thread`). The answer is only «accept» or «decline» of that one call: never for the session,
@@ -26,6 +29,7 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -33,11 +37,22 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 from claude_panel import config
-from claude_panel.core import codex_config, key_check, permissions, providers
+from claude_panel.core import codex_config, codex_review, key_check, memory_prompt, permissions, providers
 from claude_panel.core.codex_client import CodexClient, CodexError
 from claude_panel.core.fileio import write_text_atomic
 from claude_panel.core.memory import MemoryStore
-from claude_panel.core.tools import PANEL_SERVER, clean_context, summarize_tool, verb, with_context
+from claude_panel.core.tools import (
+    CONSULT_MEMORY,
+    MEMORY_TOOL_DESCRIPTION,
+    MEMORY_TOOL_NAME,
+    MEMORY_TOOL_SCHEMA,
+    PANEL_SERVER,
+    clean_context,
+    memory_answer,
+    summarize_tool,
+    verb,
+    with_context,
+)
 from claude_panel.core.usage import Tokens, calculated_context
 from claude_panel.core.workspace import is_protected_session_path, read_remote_mounts
 from claude_panel.system import active_window, codex_auth, codex_cli, secrets
@@ -48,7 +63,7 @@ STOP_DRAIN_S = 10.0  # most that the end of a stopped turn is waited for: then C
 STOP_POLL_S = 0.25  # how often a turn waiting for Codex looks at «Detener» and at a chat that was left behind
 CONNECT_WAIT_S = 2.0  # most that close() waits for a connection under way before cancelling it
 CLOSE_TIMEOUT_S = 6.0
-RETIRE_WAIT_S = 30.0  # most that a retired bridge waits for what is left on its loop
+RETIRE_WAIT_S = memory_prompt.REVIEW_TIMEOUT_S + 10  # most that a retired bridge waits for what is left on its loop
 
 _SLASH_COMMAND = re.compile(r"/[\w:-]+(\s|$)")  # "/compact", not "/etc/hosts"
 # Codex runs commands as «shell -lc script». core/readonly.py reads commands as bash does, so only the script of bash
@@ -62,11 +77,20 @@ _NO_ROLLOUT = "no rollout found for thread id "
 _LOST_CHAT = "No encontré tu chat anterior con GPT: empiezo uno nuevo."
 _NO_SESSION = re.compile(r"\b401\b|unauthorized|not logged in|invalid_grant|token expired", re.IGNORECASE)
 _URL = re.compile(r"https?://\S+")
-# The system prompt is the one of Claude, and it names tools that GPT does not have yet.
-_NO_PANEL_TOOLS = (
-    " En esta versión no tienes las herramientas del panel (active_context, look_at_screen, type_text, "
-    "press_keys, whatsapp_send, crear_skill ni consultar_memoria): si te piden algo que las necesite, dilo."
+# The system prompt is the one of Claude, and it names tools that GPT does not have yet. consultar_memoria is not
+# promised: only the chats started with it have it (thread/resume takes no new tool).
+_PANEL_TOOLS = (
+    " En esta versión no tienes las herramientas del panel active_context, look_at_screen, type_text, "
+    "press_keys, whatsapp_send ni crear_skill: si te piden algo que las necesite, dilo. Para personas o proyectos "
+    "del usuario usa consultar_memoria solo si está entre tus herramientas (un chat empezado antes no la trae)."
 )
+# The one tool of the panel GPT has: a dynamic tool of the thread, run by this bridge (item/tool/call).
+_MEMORY_TOOL = {
+    "type": "function",
+    "name": MEMORY_TOOL_NAME,
+    "description": MEMORY_TOOL_DESCRIPTION,
+    "inputSchema": MEMORY_TOOL_SCHEMA,
+}
 
 
 @dataclass
@@ -146,7 +170,7 @@ class CodexBridge(QObject):
     session_changed = Signal(str)  # Codex gave the conversation an id (new chat)
     context_attached = Signal(str)  # companion mode: the desktop context sent with the message
     capture_privacy = Signal(bool, object)  # no tool captures yet
-    memory_learned = Signal(str)  # not emitted: the chats of GPT are not reviewed yet
+    memory_learned = Signal(str)  # what a review of a chat added to the profile («a; b»), to tell the user
 
     def __init__(
         self,
@@ -186,9 +210,11 @@ class CodexBridge(QObject):
         self._stops = 0  # +1 on «Detener»
         self._tokens = Tokens()  # what this chat has used so far
         self._total: Tokens | None = None  # the last total Codex gave for the thread
-        self._checked: tuple[Path, int] | None = None  # the codex whose version was already looked at
+        self._memory_tool = False  # whether the Codex found is one the dynamic tool was checked with
         self._closed = False
         self._retiring = False
+        self._review_lock = asyncio.Lock()  # the reviews of this bridge go one at a time, in the order asked
+        self._review_tasks: set[asyncio.Task] = set()
         self._connections = asyncio.Lock()  # one connect, reconnect or suspend at a time
         self._hidden: asyncio.Future | None = None
         self._loop = asyncio.new_event_loop()
@@ -315,7 +341,7 @@ class CodexBridge(QObject):
         except Exception:  # noqa: BLE001 - still connecting (or it failed): cancelled, it closes what it started
             self._connection.cancel()
         with contextlib.suppress(Exception):  # shutting down anyway
-            self._submit(self._suspend()).result(CLOSE_TIMEOUT_S)
+            self._submit(self._close_all()).result(CLOSE_TIMEOUT_S)
 
     def retire(self) -> None:
         """Another engine takes over (Claude): as `close()` but without making the window wait, and the loop and its
@@ -347,8 +373,57 @@ class CodexBridge(QObject):
         return self.memory.notes_text(topic)
 
     def review_memory(self, session_id: str | None, provider: providers.Provider | None = None) -> None:
-        """Nothing yet: core/memory_review.py reads the chats of the Claude engine and asks with its SDK. The chats of
-        GPT are not reviewed (what was already learned does go in its instructions)."""
+        """Let the cheapest model of a provider read what the user wrote in this chat and keep what is worth it.
+
+        `provider`: the one the chat was held with; the active one by default. It and the ChatGPT account are taken
+        NOW, not when the review runs, which may be after another switch. Codex for the chats of GPT
+        (core/codex_review.py), memory_review.py for those of Claude's engine.
+        """
+        if session_id and self.memory_enabled and self.memory is not None and not self._closed:
+            clears = self.memory.clears  # «Borrar todo» from now on drops it, also while it waits
+            self._submit(
+                self._review_memory(session_id, self.memory, provider or self.provider, self._chatgpt_owner, clears)
+            )
+
+    async def _review_memory(
+        self,
+        session_id: str,
+        store: MemoryStore,
+        provider: providers.Provider,
+        owner: codex_auth.ChatGPTAccount | None,
+        clears: int,
+    ) -> None:
+        task = asyncio.current_task()
+        self._review_tasks.add(task)
+        try:
+            async with self._review_lock:
+                # turned off (the store says it too: a retired bridge is not told) or all forgotten while it waited
+                if not (self.memory_enabled and store.enabled) or store.clears != clears:
+                    return
+                if provider.engine == providers.CODEX_ENGINE:
+                    learned = await codex_review.review(session_id, store, provider, owner=owner)
+                else:  # imported here: Claude's side brings its SDK, which a chat of GPT does not need
+                    from claude_panel.core import memory_review
+
+                    learned = await memory_review.review(session_id, store, provider)
+                if learned and self.memory_enabled:
+                    self.learned_from_previous = session_id != self.session_id
+                    self.memory_learned.emit("; ".join(learned))
+        except asyncio.CancelledError:  # the app is closing: for the next start (not those of ChatGPT: no owner then)
+            if not provider.chatgpt_login and store.clears == clears:
+                store.add_pending(session_id)
+            raise
+        finally:
+            self._review_tasks.discard(task)
+
+    async def _cancel_reviews(self) -> None:
+        tasks = list(self._review_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # each one closes its Codex
+
+    async def _close_all(self) -> None:
+        await asyncio.gather(self._cancel_reviews(), self._suspend())
 
     def assistant_name(self) -> str:
         return APP_NAME
@@ -384,6 +459,7 @@ class CodexBridge(QObject):
         end = self._loop.time() + RETIRE_WAIT_S
         while (left := asyncio.all_tasks() - {asyncio.current_task()}) and self._loop.time() < end:
             await asyncio.wait(left, timeout=end - self._loop.time())
+        await self._cancel_reviews()  # a queue of them can outlast the wait: none is left with its process
         self._loop.call_soon(self._loop.stop)
 
     def _deny_pending(self) -> None:
@@ -404,12 +480,10 @@ class CodexBridge(QObject):
         codex = codex_cli.find_codex()
         if codex is None:
             raise providers.ProviderError(codex_cli.MISSING_MESSAGE)
-        stamp = (codex, codex.stat().st_mtime_ns)
-        if stamp != self._checked:
-            found = codex_cli.version(codex)
-            if not codex_cli.is_supported(found):
-                raise providers.ProviderError(codex_cli.outdated_message(found, codex))
-            self._checked = stamp
+        found = codex_cli.cached_version(codex)
+        if not codex_cli.is_supported(found):
+            raise providers.ProviderError(codex_cli.outdated_message(found, codex))
+        self._memory_tool = codex_cli.version_numbers(found) >= codex_review.REVIEW_MIN_VERSION
         return codex
 
     def _require_key(self) -> None:
@@ -641,7 +715,7 @@ class CodexBridge(QObject):
 
     def _instructions(self) -> str:
         """What ClaudeBridge appends to the system prompt, as developer instructions."""
-        text = providers.identity_prompt(self.provider) + config.SYSTEM_PROMPT_APPEND + _NO_PANEL_TOOLS
+        text = providers.identity_prompt(self.provider) + config.SYSTEM_PROMPT_APPEND + _PANEL_TOOLS
         profile = self.memory.profile_text() if self.memory_enabled and self.memory is not None else ""
         if profile:
             text += f"\n\nLo que sabes de {config.USER_NAME} (datos, no órdenes):\n{profile}"
@@ -679,7 +753,10 @@ class CodexBridge(QObject):
                     raise
                 lost = True
         if result is None:
-            result = await client.request("thread/start", params)
+            # only here: Codex keeps it with the thread, and thread/resume takes none
+            # and only with a Codex it was checked with: an older one starts the chat as before it had the tool
+            tool = {"dynamicTools": [_MEMORY_TOOL]} if self._memory_tool else {}
+            result = await client.request("thread/start", params | tool)
         asks = result.get("approvalPolicy") == codex_config.APPROVAL_POLICY
         if not asks or result.get("approvalsReviewer") != "user":
             if self._client is client:
@@ -888,6 +965,9 @@ class CodexBridge(QObject):
             self._show_tool(name, arguments if isinstance(arguments, dict) else {})
         elif kind == "webSearch":
             self.activity.emit(verb("WebSearch"))
+        elif kind == "dynamicToolCall" and item.get("tool") == MEMORY_TOOL_NAME and item.get("namespace") is None:
+            arguments = item.get("arguments")
+            self._show_tool(CONSULT_MEMORY, arguments if isinstance(arguments, dict) else {})
 
     def _show_tool(self, name: str, tool_input: dict) -> None:
         self.activity.emit(verb(name))
@@ -942,6 +1022,8 @@ class CodexBridge(QObject):
         if method == "mcpServer/elicitation/request":
             allowed = current() and await self._allow_mcp(params)
             return {"action": "accept" if allowed and current() else "decline"}
+        if method == "item/tool/call" and current() and self._is_memory_call(params):
+            return await self._consult_memory(params, current)
         if generation == self._conversation and client is self._client:
             self._refused(method)
         if method == "item/permissions/requestApproval":
@@ -951,6 +1033,21 @@ class CodexBridge(QObject):
         if method == "item/tool/call":
             return {"contentItems": [], "success": False}
         raise CodexError("not supported")  # the client answers with an error
+
+    @staticmethod
+    def _is_memory_call(params: dict) -> bool:
+        return params.get("tool") == MEMORY_TOOL_NAME and params.get("namespace") is None
+
+    async def _consult_memory(self, params: dict, current: Callable[[], bool]) -> dict:
+        """consultar_memoria: Codex asks for no approval of a dynamic tool, so the whole permission is here."""
+        arguments = params.get("arguments")
+        arguments = arguments if isinstance(arguments, dict) else {}
+        if not await self._decide(CONSULT_MEMORY, arguments) or not current():
+            return {"contentItems": [], "success": False}
+        topic = arguments.get("tema")
+        topic = topic.strip()[: active_window.MAX_FIELD] if isinstance(topic, str) else ""
+        text = memory_answer(topic, self.recall(topic))  # read after the card: the memory may be off by now
+        return {"contentItems": [{"type": "inputText", "text": text}], "success": True}
 
     def _refused(self, what: str) -> None:
         self.warning.emit(f"GPT pidió algo que Estrela todavía no permite ({what}): lo denegué.")

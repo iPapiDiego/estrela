@@ -379,13 +379,23 @@ def test_what_counts_as_asking_to_remember(message, asks):
     assert bool(memory_review._REMEMBER.search(message)) is asks
 
 
-def test_a_chat_of_gpt_is_dropped_without_reading_it_or_asking_anybody(setup, monkeypatch):
-    """Codex has its own transcripts and its own way of asking: until then its chats are not reviewed."""
+def test_a_chat_of_gpt_is_read_by_codex_and_never_by_claude(setup, monkeypatch):
+    """Codex has its own transcripts and its own way of asking (core/codex_review.py)."""
+    from claude_panel.core import codex_review
 
     def forbidden(*_args, **_kwargs):
-        raise AssertionError("a chat of GPT is not read")
+        raise AssertionError("a chat of GPT is not a transcript of Claude")
+
+    handed = []
+
+    async def codex(session_id, store, provider, owner=None):
+        handed.append((session_id, store, provider, owner))
+        return ["Usa Figma"]
 
     monkeypatch.setattr(memory_review.history, "load_transcript", forbidden)
-    setup["store"].add_pending("s1")
-    assert run(memory_review.review("s1", setup["store"], providers.GPT_API)) == []
-    assert setup["store"].pending == [] and setup["calls"] == []
+    monkeypatch.setattr(codex_review, "review", codex)
+    owner = object()
+    assert run(memory_review.review("s1", setup["store"], providers.GPT_API)) == ["Usa Figma"]
+    assert run(memory_review.review("s2", setup["store"], providers.GPT, owner=owner)) == ["Usa Figma"]
+    assert handed == [("s1", setup["store"], providers.GPT_API, None), ("s2", setup["store"], providers.GPT, owner)]
+    assert setup["calls"] == []
