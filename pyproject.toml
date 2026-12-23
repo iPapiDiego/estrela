@@ -1,6 +1,6 @@
 [project]
 name = "claude-panel"
-version = "1.8.0"
+version = "1.9.0"
 description = "Estrela (Portuguese and Galician for «star»): a desktop assistant for Linux (KDE Plasma, GNOME, Hyprland) and macOS"
 readme = "README.md"
 requires-python = ">=3.12"

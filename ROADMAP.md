@@ -73,7 +73,7 @@ servidor.
 ### [ ] Fase 3: lo que GPT todavía no tiene
 - Las herramientas del panel por MCP (stdio): el ojo, mirar la pantalla, actuar en otras apps y `crear_skill`; y las skills.
 - El historial (`thread/list`), con los mensajes al retomar.
-- [x] La memoria (2026-12-23, sin publicar): el repaso de los chats de GPT con Codex y `consultar_memoria`. El repaso pide
+- [x] La memoria (2026-12-23, versión 1.9.0): el repaso de los chats de GPT con Codex y `consultar_memoria`. El repaso pide
   Codex 0.179.0. Falta probarla con una cuenta real (ChatGPT y API) y en Fedora, incluidos el llavero desde el proceso del
   repaso y que no queden procesos.
 
@@ -82,7 +82,7 @@ servidor.
 
 ---
 
-## Lista de modelos al día (2026-12-23, sin publicar)
+## Lista de modelos al día (2026-12-23, versión 1.9.0)
 
 - [x] El selector muestra los modelos que ofrece cada proveedor (`core/model_catalog.py`): CLI de Claude, `model/list` de Codex y
   el listado HTTP de DeepSeek, Kimi y MiniMax, con caché y la lista de fábrica de respaldo. Detalle en `docs/arquitectura.md`.
@@ -93,7 +93,7 @@ servidor.
 
 ---
 
-## Estrela separada de Claude Code (2026-12-23, sin publicar)
+## Estrela separada de Claude Code (2026-12-23, versión 1.9.0)
 
 - [x] Sin las skills de fábrica ni la memoria automática de Claude Code.
 - [x] Carpeta propia (`core/claude_home.py`): chats, ajustes e inicio de sesión aparte; los chats anteriores se copian; sin el
@@ -110,7 +110,7 @@ servidor.
 
 ---
 
-## Linux en las distros y escritorios populares (2026-12-23, sin publicar)
+## Linux en las distros y escritorios populares (2026-12-23, versión 1.9.0)
 
 ### [x] Hecho en el código (probado solo con dobles en macOS)
 - Instalador y desinstalador para las familias Fedora, Debian/Ubuntu, Arch y openSUSE; nunca usan `sudo`.
