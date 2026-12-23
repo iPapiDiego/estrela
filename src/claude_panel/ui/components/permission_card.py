@@ -3,26 +3,16 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QKeySequence
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QVBoxLayout
 
 from claude_panel.core.text import soft_breaks
 from claude_panel.theme import fonts, palette
 from claude_panel.theme.icons import icon
 from claude_panel.theme.palette import CODE_BG, CODE_TEXT, MUTED
-from claude_panel.ui.helpers import copy_text
+from claude_panel.ui.helpers import SoftLabel, copy_text
 
 DETAIL_MAX_HEIGHT = 240  # px: a longer text scrolls inside the card instead of pushing the buttons away
-
-
-class _DetailLabel(QLabel):
-    """The text of the card: Ctrl+C copies the selection without the invisible break points of `soft_breaks`."""
-
-    def keyPressEvent(self, event) -> None:
-        if event.matches(QKeySequence.Copy) and self.hasSelectedText():
-            copy_text(self.selectedText())
-        else:
-            super().keyPressEvent(event)
 
 
 class _Detail(QScrollArea):
@@ -80,7 +70,7 @@ class PermissionCard(QFrame):
 
         self.detail_label = None
         if detail:
-            d = self.detail_label = _DetailLabel(soft_breaks(detail))  # long paths wrap instead of widening the chat
+            d = self.detail_label = SoftLabel(soft_breaks(detail))  # long paths wrap instead of widening the chat
             d.setTextFormat(Qt.PlainText)  # `<a title='…'>` would hide part of the command
             d.setWordWrap(True)
             d.setTextInteractionFlags(Qt.TextSelectableByMouse)

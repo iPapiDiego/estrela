@@ -35,6 +35,7 @@ from claude_panel import config
 from claude_panel.core import (
     about,
     chat_providers,
+    claude_home,
     history,
     last_session,
     model_catalog,
@@ -46,7 +47,7 @@ from claude_panel.core import (
 )
 from claude_panel.core.account import AccountStatus
 from claude_panel.core.memory import MemoryStore
-from claude_panel.core.usage import Tokens, read_cache
+from claude_panel.core.usage import Tokens
 from claude_panel.system import active_window, bundle, codex_auth, desktop_actions, kwin_watch, login_item, macos
 from claude_panel.system.capture import RegionCapture
 from claude_panel.system.claude_auth import ClaudeAuth
@@ -182,6 +183,7 @@ class MainWindow(QWidget):
         self._reconnect_after_check = False
 
         self._model, self._effort = model, effort
+        self._retired_said: set[tuple[str, str]] = set()  # (provider, model) whose «ya no ofrece» is already said
         self.memory = MemoryStore()  # what the panel learned about the user (core/memory.py)
         self.memory.enabled = self._memory_on()  # every review asks it, whatever bridge runs it
         self._learned: list[str] = []  # «Aprendí…» notes waiting for the answer in progress to end
@@ -241,9 +243,6 @@ class MainWindow(QWidget):
         self._provider_texts()  # the sections are built after the composer: their texts name the provider
         self._build_about_section()
 
-        self._limits_timer = QTimer(self)  # only with the subscription: it reads the plan limits from a file
-        self._limits_timer.setInterval(60_000)
-        self._limits_timer.timeout.connect(self._refresh_limits_from_cache)
         self._show_usage_for_provider()
         self._status_text, self._status_color, self._status_since = "", MUTED, time.monotonic()
         self._clock = QTimer(self)  # the «42 s» of a long step: only while something is being answered
@@ -310,12 +309,14 @@ class MainWindow(QWidget):
         self.queued = QueueBar()
         self.queued.cancel_requested.connect(self._cancel_queue)
         self.composer = Composer(model, effort, self._mode, self._provider)
+        self.composer.missing = self._missing_model(self._provider)
         self.composer.submitted.connect(self.send)
         self.composer.stop_requested.connect(self.stop)
         self.composer.capture_requested.connect(self.start_capture)
         self.composer.model_changed.connect(self.change_model)
         self.composer.models_refreshed.connect(self._on_models_refreshed)
         self.composer.model_retired.connect(self._on_model_retired)
+        self.composer.model_recovered.connect(self._on_model_recovered)
         self.composer.vision_changed.connect(self._on_vision_changed)
         self.composer.image_blocked.connect(self.show_error)
         self._on_vision_changed(*self.composer.vision_state())
@@ -414,7 +415,8 @@ class MainWindow(QWidget):
         self._save_pref("provider", provider.id)
         choice = providers.choice_from_prefs(provider, self.prefs)
         self._model, self._effort = choice.model, choice.effort
-        self.composer.set_provider(provider, choice.model, choice.effort)
+        preferred = providers.preferred_model(provider, self.prefs)
+        self.composer.set_provider(provider, choice.model, choice.effort, preferred)
         self._provider_texts()
         self._show_usage_for_provider()
         if self._mode == "auto" and not provider.auto_mode:
@@ -435,6 +437,7 @@ class MainWindow(QWidget):
             self.provider_flow.refresh(provider.id)  # in a thread: is its key in the keychain?
         self._show_welcome()
         self.chat.add_note(f"Proveedor: {provider.name} · chat nuevo", "check")
+        self._say_missing_model()
         if provider.claude_login:
             self.auth.check()  # the login card shows if the subscription has no session
 
@@ -1040,6 +1043,17 @@ class MainWindow(QWidget):
         self._notify(f"{about.APP_NAME} terminó", (last or error or "Respuesta lista").replace("\n", " ")[:120])
 
     def _restore_last_chat(self) -> None:
+        """What the window does once it is first shown: the last chat, and what has to be said about this start."""
+        self._reopen_last_chat()
+        if claude_home.copy_pending():
+            self.chat.add_note(
+                "No pude traer todos tus chats anteriores a Estrela. No se ha borrado nada: "
+                "lo intentaré otra vez cuando vuelvas a abrir la app.",
+                "warning",
+            )
+        self._say_missing_model()
+
+    def _reopen_last_chat(self) -> None:
         """Reopen the last chat of this app, if it still exists in its session folder.
 
         Looking it up in SESSION_DIR keeps chats from other Claude CLIs (other folders) out.
@@ -1075,7 +1089,7 @@ class MainWindow(QWidget):
             self.chat.load_transcript(items)
             self.set_status("retomando", YELLOW)
             self._resume_id = session_id
-        elif session_id:
+        elif session_id and not claude_home.copy_pending():  # it may still be on its way: not forgotten
             last_session.save(None)
         self._ensure_bridge()
 
@@ -1091,7 +1105,8 @@ class MainWindow(QWidget):
 
         `keep_page`: do not leave the page that is shown (Ajustes: switching provider there must leave the section
         under the pointer where it is, not drop the user to the chat)."""
-        last_session.save(None)
+        if not claude_home.copy_pending():  # also after the first login of an update: the last chat is on its way
+            last_session.save(None)
         if not keep_page:
             self.header.show_chat()
         self.chat.clear()
@@ -1125,7 +1140,11 @@ class MainWindow(QWidget):
     def _on_models_changed(self, provider_id: str, infos: list) -> None:
         """A newer list of models from the bridge; a late one of a provider that was left is dropped."""
         if provider_id == self._provider.id:
-            self.composer.refresh_models(model_catalog.merge(providers.get(provider_id), infos))
+            provider = model_catalog.merge(providers.get(provider_id), infos)
+            self.composer.refresh_models(provider)
+            missing = self.composer.missing
+            if missing and missing not in provider.model_ids() and not self.composer.busy:
+                self._say_retired(missing)  # first seen now: there was no saved list to know it by
 
     def _on_models_refreshed(self, provider: providers.Provider) -> None:
         """The selector shows a newer list: the window and the bridge go by it (images, efforts)."""
@@ -1135,9 +1154,45 @@ class MainWindow(QWidget):
 
     def _on_model_retired(self, label: str, model: str) -> None:
         """The chosen model is no longer offered: the default one. The preference stays, in case it comes back."""
-        self._model = model
+        retired, self._model = self._model, model
         if self._bridge is not None:
             self._bridge.set_model(model)
+        self._say_retired(retired, label)
+
+    def _on_model_recovered(self, model: str) -> None:
+        """The model the user had chosen is offered again. No preference is written: the user changed nothing."""
+        if model != self._model:
+            self._model = model
+            if self._bridge is not None:
+                self._bridge.set_model(model)
+        said = (self._provider.id, model)
+        if said in self._retired_said:  # only after having said it was gone
+            self._retired_said.discard(said)
+            self.chat.add_note(
+                f"{self._provider.name} vuelve a ofrecer {self.composer.model.currentText()}: lo uso otra vez.", "check"
+            )
+
+    def _missing_model(self, provider: providers.Provider) -> str | None:
+        """The model the user chose with this provider, if its list does not have it."""
+        model = providers.preferred_model(provider, self.prefs)
+        return model if model and model not in provider.model_ids() else None
+
+    def _say_missing_model(self) -> None:
+        """At a start or a change of provider. Only if the list is one the provider gave (saved from before), or it
+        gives none: the factory list alone may lack a newer model, and the live one is still to come."""
+        missing = self.composer.missing
+        if missing and model_catalog.is_known(self._provider):
+            self._say_retired(missing)
+
+    def _say_retired(self, model: str, label: str = "") -> None:
+        """Once per provider and model, whoever notices it first."""
+        said = (self._provider.id, model)
+        if said in self._retired_said:
+            return
+        self._retired_said.add(said)
+        if not label:
+            names = {value: name for name, value in providers.get(self._provider.id).models}
+            label = names.get(model, model)
         self.chat.add_note(
             f"{self._provider.name} ya no ofrece {label}: uso {self.composer.model.currentText()}.", "check"
         )
@@ -1298,23 +1353,15 @@ class MainWindow(QWidget):
         self._last_limits_event = event_time
         self.usage.set_limits(gauges)
 
-    def _refresh_limits_from_cache(self) -> None:
-        """The 5 h and weekly limits come from the statusline cache of Claude's own plan: only with the subscription."""
-        if not self._provider.claude_login:
-            return
-        self.usage.set_limits(read_cache(config.USAGE_CACHE, newer_than=self._last_limits_event))
-
     def _show_usage_for_provider(self) -> None:
-        """The plan limits with the subscription; the tokens of the chat (and no query of limits) with anything else."""
+        """The plan limits with the subscription; the tokens of the chat (and no query of limits) with anything else.
+
+        The bars of Claude wait for the first data of Estrela's own chat: the file the statusline of Claude Code
+        writes (config.USAGE_CACHE) may be of another account.
+        """
         subscription = self._provider.claude_login or self._provider.chatgpt_login
         self.usage.set_subscription(subscription)
         self.usage.set_limits({}, replace=True)
-        if self._provider.claude_login:
-            self._last_limits_event = 0.0  # the cache is read again: the bars were empty while another provider ran
-            self._refresh_limits_from_cache()
-            self._limits_timer.start()  # the statusline of the plan updates that file; nothing to poll otherwise
-        else:
-            self._limits_timer.stop()
 
     # ------------------------------------------------------------ history
     def toggle_history(self, show: bool) -> None:
@@ -1409,12 +1456,15 @@ class MainWindow(QWidget):
             self.set_status("sin sesión", RED)
             if self._login_card is None:
                 self.chat.hide_welcome()
-                self._login_card = LoginCard(status.error)
+                # until it signed in once, it says why it asks again after updating (Estrela has its own login)
+                self._login_card = LoginCard(status.error, first_time=not self.prefs.get("own_login_done"))
                 self._login_card.login_requested.connect(self.auth_login)
                 self.chat.add(self._login_card)
             else:
                 self._login_card.reset(status.error or "Todavía sin sesión. Inténtalo otra vez.")
             return
+        if not self.prefs.get("own_login_done"):
+            self._save_pref("own_login_done", True)
         # Logged in. Reconnect if the account may have changed or we just logged in.
         if self._reconnect_after_check or was_logged_in is False:
             self._reconnect_after_check = False

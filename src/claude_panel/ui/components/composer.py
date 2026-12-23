@@ -193,6 +193,7 @@ class Composer(QWidget):
     vision_changed = Signal(bool, str)  # the model sees images or not (now), and why not
     models_refreshed = Signal(object)  # the Provider whose newer list is now shown (refresh_models)
     model_retired = Signal(str, str)  # the chosen model is not in the newer list: its label, the one shown now
+    model_recovered = Signal(str)  # the model the user wanted is offered again and is the one shown now: its id
 
     def __init__(
         self,
@@ -247,7 +248,7 @@ class Composer(QWidget):
         self.effort = CompactCombo()
         self.effort.setToolTip(EFFORT_TIP)
         self.model.currentIndexChanged.connect(lambda _i: self._fill_efforts())  # before the window is told
-        self.model.currentIndexChanged.connect(lambda _i: self.model_changed.emit(self.model.currentData()))
+        self.model.currentIndexChanged.connect(lambda _i: self._model_picked())
         self.effort.currentIndexChanged.connect(lambda _i: self._effort_picked())
         for combo in (self.model, self.effort):
             combo.popup_closed.connect(self._apply_models, Qt.QueuedConnection)  # after the choice made in it
@@ -298,13 +299,15 @@ class Composer(QWidget):
         self.mode.setEnabled(not busy)
         self._apply_models()
 
-    def set_provider(self, provider: providers.Provider, model: str, effort: str) -> None:
+    def set_provider(self, provider: providers.Provider, model: str, effort: str, preferred: str | None = None) -> None:
         """Fill the model and effort lists from the provider (without telling anybody: the window knows).
 
         Only what the provider can do is offered: «Auto» is hidden if its classifier does not work there.
+        `preferred`: the model the user chose there; if this list lacks it, it comes back with a newer one.
         """
         self.provider = provider
         self._effort, self._waiting = effort, None
+        self.missing = preferred if preferred and preferred not in provider.model_ids() else None
         self._fill(provider.valid_model(model))
         for action in self._mode_actions.actions():
             if action.data() == "auto":
@@ -428,6 +431,10 @@ class Composer(QWidget):
         self.effort.select_data(self.provider.valid_effort(self._effort, model))
         self.effort.blockSignals(False)
 
+    def _model_picked(self) -> None:
+        self.missing = None  # what the user picks now wins over the one that was not offered
+        self.model_changed.emit(self.model.currentData())
+
     def _effort_picked(self) -> None:
         self._effort = self.effort.currentData()
         self.effort_changed.emit(self._effort)
@@ -441,9 +448,14 @@ class Composer(QWidget):
             return
         chosen, label = self.model.currentData(), self.model.currentText()
         self.provider = provider
-        self._fill(provider.valid_model(chosen))
+        back = self.missing if self.missing in provider.model_ids() else None
+        self._fill(back or provider.valid_model(chosen))
         self.models_refreshed.emit(provider)
-        if self.model.currentData() != chosen:
+        if back:
+            self.missing = None
+            self.model_recovered.emit(back)
+        elif self.model.currentData() != chosen:
+            self.missing = self.missing or chosen
             self.model_retired.emit(label, self.model.currentData())
         self._update_vision()
 

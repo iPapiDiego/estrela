@@ -1,6 +1,6 @@
 #!/bin/bash
 # Remove what scripts/install/macos.sh installed: the login item, the .app, the venv and the log.
-# Your data (notes, preferences, skills, memory, cache) stays unless you ask. Usage: scripts/uninstall.sh [--purge-data]
+# Your data (chats, notes, preferences, skills, memory, cache) stays unless you ask. Usage: scripts/uninstall.sh [--purge-data]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 APP="$HOME/Applications/Estrela.app"
@@ -23,7 +23,7 @@ for arg in "$@"; do
   case "$arg" in
     --purge-data) PURGE=yes ;;
     *) echo "Uso: scripts/uninstall.sh [--purge-data]"
-       echo "  --purge-data  borra también las notas, preferencias, skills, memoria y caché de claude-panel"
+       echo "  --purge-data  borra también los chats, notas, preferencias, skills, memoria y caché de claude-panel"
        if [ "$arg" = -h ] || [ "$arg" = --help ]; then exit 0; else exit 2; fi ;;
   esac
 done
@@ -85,4 +85,9 @@ else
   echo "Se conservan tus datos (bórralos con --purge-data):"
   for dir in "${DATA[@]}"; do if [ -e "$dir" ]; then echo "  $dir"; fi; done
 fi
-echo "El historial de chats lo guarda Claude Code en ~/.claude y no se toca."
+if [ "$PURGE" = yes ]; then
+  echo "Se borraron también los chats de Estrela. Lo de Claude Code (~/.claude) no se toca."
+  echo "El inicio de sesión de Claude que hiciste en Estrela puede seguir en el llavero del sistema."
+else
+  echo "Tus chats de Estrela van con sus datos. Lo de Claude Code (~/.claude) no se toca."
+fi

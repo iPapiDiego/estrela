@@ -158,13 +158,18 @@ def test_install_adds_the_ram_rule_to_notes_without_it(tmp_path):
 
 
 def test_login_texts():
-    assert config.login_help("linux") == (
-        "El chat usa la cuenta de Claude Code de esta PC. Se abrirá Konsole y luego el "
-        "navegador para entrar con tu cuenta; al cerrar Konsole el chat se conecta solo."
-    )
+    linux, macos = config.login_help("linux"), config.login_help("macos")
+    browser = "y luego el navegador para entrar con tu cuenta;"
+    opens = [
+        (linux, f"Se abrirá Konsole {browser} al cerrar Konsole el chat se conecta solo."),
+        (macos, f"Se abrirá Terminal {browser} cuando termines, el chat se conecta solo."),
+    ]
+    for text, how in opens:
+        assert text.endswith(f" {how}")
+        # Estrela has a login of its own: it no longer uses the one of Claude Code
+        assert text.removesuffix(how).strip() and "cuenta de Claude Code de esta" not in text
     assert config.login_waiting("linux") == "Esperando a que termines en Konsole…"
-    assert "esta Mac" in config.login_help("macos") and "Terminal" in config.login_help("macos")
-    assert "Konsole" not in config.login_help("macos") + config.login_waiting("macos")
+    assert "Terminal" not in linux and "Konsole" not in macos + config.login_waiting("macos")
     assert config.login_waiting("macos") == "Esperando a que termines en Terminal…"
 
 

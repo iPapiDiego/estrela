@@ -23,12 +23,16 @@ what it does not use is set to "".
 """
 
 import json
+import os
 import re
 import shlex
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from claude_panel import config
+from claude_panel.core.claude_home import TOKEN_VAR
 from claude_panel.system.bundle import APP_NAME
 
 SUBSCRIPTION = "subscription"  # the login of the engine: Claude Code's (claude.ai) or Codex's (ChatGPT)
@@ -67,7 +71,8 @@ REROUTING_VARS = (
     "CLAUDE_CODE_USE_MANTLE",
     "CLAUDE_CODE_USE_VERTEX",
 )
-MANAGED_VARS = (BASE_URL, AUTH_TOKEN, API_KEY_VAR, *MODEL_VARS, COMPACT_VAR, MAX_OUTPUT_VAR, *REROUTING_VARS)
+# TOKEN_VAR: a login of the user's shell; empty counts as absent (checked with the CLI 2.1.357).
+MANAGED_VARS = (BASE_URL, AUTH_TOKEN, API_KEY_VAR, TOKEN_VAR, *MODEL_VARS, COMPACT_VAR, MAX_OUTPUT_VAR, *REROUTING_VARS)
 
 
 class ProviderError(Exception):
@@ -461,12 +466,47 @@ def helper_settings(provider: Provider, model: str | None = None, platform: str 
     return json.dumps(settings)
 
 
-def cli_settings(provider: Provider, model: str | None = None, platform: str | None = None) -> str:
+# What the CLI takes as memory from a folder above its working one. AGENTS.md too: with no CLAUDE.md to load, the
+# CLI reads it instead (so leaving CLAUDE.md out would bring it in).
+MEMORY_FILES = (
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "AGENTS.md",
+    ".claude/CLAUDE.md",
+    ".claude/AGENTS.md",
+    ".claude/rules/**",
+)
+
+
+def _glob(path: str) -> str:
+    """`path` inside a pattern of `claudeMdExcludes`. In «Dropbox (Personal)» the parentheses would be read as a group
+    and the file would load; a backslash does not escape them for the CLI 2.1.357, «?» (any one character) does."""
+    return re.sub(r"[*?\[\]{}()|]", "?", path)
+
+
+def _memory_above(*working: Path) -> list[str]:
+    """The memory files of every folder above these (and of the home folder), where they are and as linked."""
+    folders: dict[Path, None] = dict.fromkeys((config.HOME, Path(os.path.realpath(config.HOME))))
+    for folder in working:
+        for path in (Path(os.path.abspath(folder)), Path(os.path.realpath(folder))):
+            folders.update(dict.fromkeys(path.parents))
+    return [f"{_glob(str(folder)).rstrip('/')}/{name}" for folder in folders for name in MEMORY_FILES]
+
+
+def cli_settings(
+    provider: Provider,
+    model: str | None = None,
+    platform: str | None = None,
+    dirs: Iterable[Path] = (),
+    cwd: Path | None = None,
+) -> str:
     """The `settings` of every CLI Estrela starts: `helper_settings` plus what keeps Claude Code out of it.
 
-    No skill nor workflow that comes with Claude Code (the ones of Estrela are in the session and still load) and no
-    automatic memory of Claude Code (Estrela has its own, core/memory.py). Inline settings win over a
-    `.claude/settings.json` of the session.
+    No skill nor workflow that comes with Claude Code (the ones of Estrela are in the session and still load), no
+    automatic memory of Claude Code (Estrela has its own, core/memory.py) and none of the CLAUDE.md, AGENTS.md and
+    rules of the user's folders, which the CLI finds walking up from the session and from `cwd` (their own are read).
+    `dirs` are the folders outside the session the CLI may work in: here and not in `add_dirs`, which also loads the
+    skills, commands and agents of their `.claude/`. Inline settings win over a `.claude/settings.json` of the session.
     """
     settings = json.loads(helper_settings(provider, model, platform))
     settings["disableBundledSkills"] = True
@@ -475,6 +515,16 @@ def cli_settings(provider: Provider, model: str | None = None, platform: str | N
     # the setting is not enough: CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the shell or in the session's settings.json
     # beats it, and only this inline `env` beats those two
     settings["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    theirs = config.HOME / ".claude"
+    folders = dict.fromkeys((str(theirs), os.path.realpath(theirs)))  # it may be a link (dotfiles)
+    settings["claudeMdExcludes"] = [f"{_glob(folder)}/**" for folder in folders]
+    settings["claudeMdExcludes"] += _memory_above(config.SESSION_DIR, *([cwd] if cwd else []))
+    settings["cleanupPeriodDays"] = 3650  # by default the CLI deletes chats older than 30 days
+    # the CLI writes the plan of Plan mode with its Write tool, by default inside CONFIG_DIR, where nothing can be
+    # written (core/workspace.py): it goes to `plans/` of the session
+    settings["plansDirectory"] = "plans"
+    if dirs:  # access to their files, and nothing else: no permission rule
+        settings["permissions"] = {"additionalDirectories": [str(folder) for folder in dirs]}
     return json.dumps(settings)
 
 
@@ -504,12 +554,18 @@ class Choice:
     effort: str
 
 
-def choice_from_prefs(provider: Provider, prefs: dict) -> Choice:
-    """The model and effort saved for this provider (Claude also reads the old `model`/`effort` keys)."""
+def preferred_model(provider: Provider, prefs: dict) -> str | None:
+    """The model saved for this provider, offered now or not (Claude also reads the old `model` keys)."""
     model = prefs.get(f"provider_model:{provider.id}")
-    effort = prefs.get(f"provider_effort:{provider.id}")
     if provider.native_models:  # Claude: the first run with providers reads what the app saved before them
         model = model or prefs.get("model", prefs.get("modelo"))
+    return model if isinstance(model, str) and model else None
+
+
+def choice_from_prefs(provider: Provider, prefs: dict) -> Choice:
+    """The model and effort saved for this provider (Claude also reads the old `model`/`effort` keys)."""
+    effort = prefs.get(f"provider_effort:{provider.id}")
+    if provider.native_models:
         effort = effort or prefs.get("effort", prefs.get("esfuerzo"))
-    model = provider.valid_model(model)
+    model = provider.valid_model(preferred_model(provider, prefs))
     return Choice(model, provider.valid_effort(effort, model))

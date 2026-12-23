@@ -46,10 +46,11 @@ def review_options(provider: providers.Provider | None = None) -> ClaudeAgentOpt
         model=provider.small_model,
         effort=low if low in [value for _, value in provider.efforts] else None,
         env=providers.provider_env(provider, provider.small_model, config.PLATFORM),
-        settings=providers.cli_settings(provider, provider.small_model, config.PLATFORM),  # isolation, helper and env
+        settings=providers.cli_settings(provider, provider.small_model, config.PLATFORM, cwd=folder),  # isolation
         tools=[],
         max_turns=1,
         setting_sources=None,
+        strict_mcp_config=True,  # no .mcp.json of any folder above: the CLI would start its servers with no card
         cwd=str(folder),
         extra_args={"no-session-persistence": None},
         system_prompt=SYSTEM_PROMPT,

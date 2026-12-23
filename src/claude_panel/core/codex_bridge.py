@@ -11,7 +11,8 @@ PERMISSIONS. Codex always runs with the approval policy «untrusted», Bypass in
 and every patch, and this bridge answers each request (`_on_request`). Codex does not go on if a chat does not come
 back in that mode (`_open_thread`). The answer is only «accept» or «decline» of that one call: never for the session,
 never an amendment of the rules. What writes to the session's own settings (`.claude/` but its skills, `.mcp.json`),
-to CODEX_HOME or to a `.codex` folder is declined in every mode. What the bridge does not know is declined.
+to CODEX_HOME, to the CLAUDE_CONFIG_DIR of Estrela or to a `.codex` folder is declined in every mode. What the bridge
+does not know is declined.
 
 The key of GPT by API is read by claude_panel.keyhelper, which Codex runs: it is never in the environment, in
 config.toml or in this process for longer than the check that it exists (core/codex_config.py).
@@ -1129,7 +1130,7 @@ class CodexBridge(QObject):
             path,
             config.SESSION_DIR,
             str(config.SESSION_DIR),
-            extra_roots=(config.CODEX_HOME,),
+            extra_roots=(config.CODEX_HOME, config.CLAUDE_HOME),
             extra_names=(".codex",),
         )
 
@@ -1142,7 +1143,8 @@ class CodexBridge(QObject):
         checked = paths + ([params["grantRoot"]] if params.get("grantRoot") else [])
         if any(self._protected(p) for p in checked):
             self.warning.emit(
-                "Estrela no deja que GPT cambie sus ajustes (.claude/, .mcp.json, .codex ni la carpeta de Codex): "
+                "Estrela no deja que GPT cambie sus ajustes ni sus datos (.claude/, .mcp.json, .codex, "
+                "la carpeta de Codex ni la de sus chats): "
                 f"si hace falta, hazlo tú. Denegado: {', '.join(paths)}"
             )
             return False

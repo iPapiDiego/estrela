@@ -11,6 +11,7 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from claude_panel import config
+from claude_panel.core import claude_home
 from claude_panel.system import logs
 from claude_panel.theme import fonts, style
 from claude_panel.theme.icons import write_file_assets
@@ -33,6 +34,7 @@ def main() -> None:
         os.environ["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
     if config.FROZEN:  # opened from Finder, what it prints would be lost (Ayuda > Abrir registros)
         logs.redirect_output(config.LOG_FILE)
+    claude_home.prepare()  # before the window and any use of the SDK: Estrela's own folder, chats and login
 
     app = QApplication(sys.argv)
     if config.FROZEN:

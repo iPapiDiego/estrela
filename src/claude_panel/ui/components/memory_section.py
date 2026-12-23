@@ -12,7 +12,10 @@ from claude_panel.ui.helpers import AccentIcon, clear_layout
 CONFIRM_MS = 4000  # the second click of «Borrar todo» must come within this time
 EMPTY = "Todavía no sé nada de ti. Lo voy aprendiendo de tus chats, sin guardar contraseñas."
 OBSERVING = "en observación"  # seen once: it goes up to the profile when it is repeated (or corrected)
-CODEX_NEEDED = f"Para aprender de tus chats hace falta Codex {'.'.join(map(str, REVIEW_MIN_VERSION))} o más nuevo."
+CODEX_NEEDED = (
+    "Para aprender de tus chats, actualiza Codex (el programa que usa GPT) a la versión "
+    f"{'.'.join(map(str, REVIEW_MIN_VERSION))} o más nueva."
+)
 
 
 class _FactRow(QWidget):

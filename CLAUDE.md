@@ -168,11 +168,12 @@ queda lo que no se puede romper.
   (servidores MCP) y ejecutan comandos propios sin pasar por `_ask_permission`. El hook `PreToolUse`
   `ClaudeBridge._protect_session` (matcher `Write|Edit|MultiEdit|NotebookEdit`, segundo de `_options`) **deniega** en todos los modos
   cualquier escritura ahí (salvo `.claude/skills/`, donde un archivo con enlaces duros cuenta como protegido; una ruta ilegible, como un NUL, se deniega; sigue enlaces, ignora mayúsculas y cuenta las rutas relativas desde la sesión y
-  desde el `cwd` de la CLI: `core/workspace.py:is_protected_session_path`). Deniega y no pregunta porque en Bypass la CLI no
+  desde el `cwd` de la CLI: `core/workspace.py:is_protected_session_path`). Igual con `config.CLAUDE_HOME` entera (ajustes, chats
+  y login; por eso el plan del modo Plan va a `SESSION/plans/` con `plansDirectory`). Deniega y no pregunta porque en Bypass la CLI no
   consulta `can_use_tool` (lo dice el SDK) y en Auto y «Aceptar ediciones» aprueba las ediciones sola. No lo quites ni lo cambies por «ask».
   **GPT (motor Codex):** `thread/start` y `resume` mandan `approvalPolicy` «untrusted» **siempre, también en Bypass**, y el puente
   contesta cada petición (`CodexBridge._on_request`): parches a rutas protegidas denegados en todos los modos (las de la sesión
-  y además `CODEX_HOME` y cualquier `.codex`), después el modo y las reglas comunes de `core/permissions.py:decide`. Si Codex no
+  y además `CODEX_HOME`, `config.CLAUDE_HOME` y cualquier `.codex`), después el modo y las reglas comunes de `core/permissions.py:decide`. Si Codex no
   queda en «untrusted», no arranca. **Nunca** `acceptForSession` ni `acceptWithExecpolicyAmendment`; lo que no conoce, se deniega.
   No ablandes `codex_config.config_toml` (cada ajuste tapa algo que Codex haría sin preguntar: `docs/arquitectura.md`, «Motor
   Codex»). `CODEX_HOME` es el de la app (`config.CODEX_HOME`), nunca `~/.codex`, sin `rules/`.
@@ -229,8 +230,8 @@ queda lo que no se puede romper.
   **GPT con ChatGPT** usa `account/read` y el ingreso oficial de `codex app-server` con `cli_auth_credentials_store = "keyring"`.
   Solo un clic del usuario abre el ingreso o autoriza `account/logout`. La URL y los errores crudos de cuenta quedan fuera de
   los avisos y logs. Sin una sesión confirmada el puente bloquea el turno y la ventana conserva el borrador. Las señales de
-  cuenta y límites llevan una generación de cliente. Los límites de Codex llegan por RPC en el mismo proceso; la caché de
-  Claude solo la usa `claude_login`.
+  cuenta y límites llevan una generación de cliente. Los límites de Codex llegan por RPC en el mismo proceso. Los de Claude
+  llegan con las respuestas: la app no lee la caché de la statusline (`~/.cache/claude-uso.json`), que puede ser de otra cuenta.
 - **Root:** solo con la ventana de contraseña del sistema: `pkexec` en Linux y
   `osascript … with administrator privileges` en macOS. Nunca `sudo`, nunca guardar ni pedir
   contraseñas en la app. Lo que deja instalado como root (el servicio `claude-panel-ydotoold` del botón «Activar»
@@ -240,8 +241,21 @@ queda lo que no se puede romper.
   `providers.cli_settings` como `settings`, nunca con `helper_settings` a secas: sin las skills de fábrica y sin la memoria
   automática, con `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` en el `env` en línea (el `0` del shell o del `settings.json` de la
   sesión gana al ajuste). `setting_sources` sigue sin `user`. `tests/test_isolation.py` lo protege.
-  **Falta:** los chats siguen en `~/.claude/projects`, y el login y los conectores son los de Claude Code (parte 2, con
-  carpeta de configuración propia).
+  Chats, ajustes e inicio de sesión del motor `claude` viven en `config.CLAUDE_HOME` (`CLAUDE_CONFIG_DIR`):
+  `core/claude_home.py:prepare()` la fija en `os.environ`, pisando la del shell, y copia los chats anteriores; la llama
+  `app.main` antes de la ventana y de usar el SDK, nunca un import. Los originales de `~/.claude` no se borran, mueven ni
+  cambian. Nunca `add_dirs` (carga el `.claude/` de la carpeta personal): el acceso va en `permissions.additionalDirectories`
+  de `cli_settings`, sin reglas en `allow`. `claudeMdExcludes` deja fuera los `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`
+  y rules de todas las carpetas por encima de la sesión y del repaso (un paréntesis o corchete de la ruta va como `?`). La app
+  nunca abre ni muestra credenciales. `tests/test_own_folder.py` y `tests/test_chat_migration.py` lo protegen.
+  **`.mcp.json`:** ninguno de fuera de la sesión se carga (la CLI los arrancaría sin tarjeta). El chat apaga sus servidores
+  por nombre en cada conexión (`core/workspace.py:mcp_servers_above` → `disabledMcpjsonServers`), nunca con
+  `strict_mcp_config` salvo que uno no se pueda leer (quitaría los conectores y el de la sesión); el repaso no carga ninguno.
+  **`CLAUDE_ENV_FILE`:** los comandos del agente no heredan la carpeta de Estrela: `prepare()` escribe
+  `CLAUDE_HOME/bash-env.sh` (devuelve lo que exportaba el shell del usuario o quita las variables) y lo pone en
+  `os.environ`; la CLI lo ejecuta antes de cada comando, sin cambiar qué pide permiso. No se encadena el del usuario.
+  `CLAUDE_CODE_OAUTH_TOKEN` del shell no llega a ninguna CLI. La copia de chats la hace un proceso a la vez (`flock`) y nunca
+  pisa un archivo. `tests/test_final_fixes.py` y `tests/test_final_fixes_cli.py` lo protegen.
 - **Skills del asistente:** en `templates/skills/{common,linux,macos}/<nombre>/SKILL.md`. La sesión
   enlaza una por una las comunes y las de `config.PLATFORM` (`core/workspace.py:link_skills`), así que
   `git pull` las actualiza. Con el mismo nombre, gana la de la plataforma.
@@ -255,7 +269,8 @@ queda lo que no se puede romper.
 - Cosas que dependen del sistema van en `system/` o `scripts/`, no en `ui/`.
 - Datos del usuario fuera del repo: sesión en `~/.local/state/claude-panel/session` (y el último
   chat de la app en `…/last_session`, y con qué proveedor es cada chat en `…/chat_providers.json`),
-  preferencias en `~/.config/claude-panel/prefs.json` (`provider`, `provider_model:<id>`, `provider_effort:<id>`; nunca una key), las skills propias en `~/.config/claude-panel/skills/`, lo que el panel
+  los chats, ajustes y login del motor `claude` en
+  `~/.local/state/claude-panel/claude`, preferencias en `~/.config/claude-panel/prefs.json` (`provider`, `provider_model:<id>`, `provider_effort:<id>`; nunca una key), las skills propias en `~/.config/claude-panel/skills/`, lo que el panel
   aprende del usuario en `~/.config/claude-panel/memory/memoria.json`, el `CODEX_HOME` de GPT en
   `~/.local/state/claude-panel/codex` y caché en `~/.cache/claude-panel`.
 - La sesión vive fuera del repo a propósito: así el asistente no carga este CLAUDE.md.

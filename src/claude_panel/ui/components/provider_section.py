@@ -293,7 +293,7 @@ class ProviderSection(QFrame):
                 "y Estrela lo guarda en el llavero del sistema."
             )
         else:
-            self.info.setText("Usa la sesión de Claude Code de esta PC (tu suscripción). No hace falta ninguna key.")
+            self.info.setText("Usa tu suscripción de Claude, con la sesión de Estrela. No hace falta ninguna key.")
         self.chatgpt.setVisible(provider.chatgpt_login and provider.id == self.active)
         self.key_field.setVisible(provider.uses_key)
         self.stored.setVisible(provider.uses_key)

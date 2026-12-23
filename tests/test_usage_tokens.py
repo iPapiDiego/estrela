@@ -9,6 +9,7 @@ from claude_agent_sdk import ResultMessage, StreamEvent
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 
+from claude_panel import config
 from claude_panel.core import bridge as bridge_mod
 from claude_panel.core import key_check, providers
 from claude_panel.core.usage import (
@@ -300,18 +301,23 @@ def test_nothing_of_claudeai_is_asked_outside_the_subscription(
     make_window,  # noqa: F811
     keychain,
     monkeypatch,
+    tmp_path,
     provider,
 ):
     keychain.put(provider, KEY)
+    cache = tmp_path / "claude-uso.json"  # what the statusline of Claude Code writes, maybe for another account
+    cache.write_text(json.dumps({"five_hour": {"used_percentage": 77}, "seven_day": {"used_percentage": 77}}))
+    monkeypatch.setattr(config, "USAGE_CACHE", cache, raising=False)
     reads = []
-    monkeypatch.setattr(window, "read_cache", lambda *args, **kwargs: reads.append(args) or {})
+    monkeypatch.setattr(window, "read_cache", lambda *args, **kwargs: reads.append(args) or {}, raising=False)
     win = make_window({"provider": provider})
-    win._refresh_limits_from_cache()
+    getattr(win, "_refresh_limits_from_cache", lambda: None)()
     win._on_rate_limits({"five_hour": Gauge(80)}, 1.0)
     assert reads == [] and win._last_limits_event == 0.0
     assert all(bar.value is None for bar in win.usage.bars.values())
-    win._switch_provider("claude")  # the subscription asks again (the cache of the statusline)
-    assert reads
+    win._switch_provider("claude")  # nor with the subscription: the bars wait for the first data of Estrela
+    assert reads == []
+    assert all(bar.value is None for bar in win.usage.bars.values())
 
 
 def test_switching_providers_swaps_the_limits_for_the_tokens_and_back(make_window, keychain):  # noqa: F811

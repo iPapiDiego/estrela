@@ -27,6 +27,7 @@ To save RAM, the window calls `suspend()` after a while without use: the
 
 import asyncio
 import contextlib
+import json
 import re
 import threading
 import time
@@ -49,6 +50,7 @@ from claude_agent_sdk import (
 )
 from PySide6.QtCore import QObject, Signal
 
+from claude_panel import config
 from claude_panel.config import (
     BYPASS_MODE,
     CLAUDE_BIN,
@@ -73,7 +75,13 @@ from claude_panel.core.tools import (
     with_context,
 )
 from claude_panel.core.usage import Tokens, calculated_context, context_gauge, rate_limit_gauges
-from claude_panel.core.workspace import extra_dirs, is_protected_session_path, link_skills, read_remote_mounts
+from claude_panel.core.workspace import (
+    extra_dirs,
+    is_protected_session_path,
+    link_skills,
+    mcp_servers_above,
+    read_remote_mounts,
+)
 from claude_panel.system import secrets
 from claude_panel.system.bundle import APP_NAME
 
@@ -414,7 +422,11 @@ class ClaudeBridge(QObject):
                 f" Carpetas de nube o red (muy lentas): {names}. No las recorras ni las incluyas en "
                 f"find, du, df, grep ni ls, salvo que {USER_NAME} te pida trabajar en ellas."
             )
+        # None: a .mcp.json above the session cannot be read. Then the CLI only gets the servers we pass (`panel`):
+        # no connectors nor the session's own, but nothing runs without a card
+        above = mcp_servers_above(SESSION_DIR)
         return ClaudeAgentOptions(
+            strict_mcp_config=above is None,
             cwd=str(SESSION_DIR),
             cli_path=str(CLAUDE_BIN),
             model=self.model,
@@ -422,9 +434,9 @@ class ClaudeBridge(QObject):
             resume=self.session_id,
             permission_mode=self.permission_mode,
             setting_sources=["project"],
-            add_dirs=[str(d) for d in extra_dirs(HOME)],
             env=self._env(),
-            settings=providers.cli_settings(self.provider, self.model, PLATFORM),  # isolation, helper and env, inline
+            # isolation, helper, env and the folders outside the session, inline
+            settings=self._settings(above or []),
             system_prompt={"type": "preset", "preset": "claude_code", "append": append},
             include_partial_messages=True,
             max_buffer_size=MAX_MESSAGE_BYTES,
@@ -438,6 +450,15 @@ class ClaudeBridge(QObject):
             },
             disallowed_tools=[] if self.capabilities().web_search else ["WebSearch"],
         )
+
+    def _settings(self, disabled: list[str]) -> str:
+        """The inline settings, with the servers of the `.mcp.json` above the session turned off (the CLI would start
+        them with no card; looked up at every connection). Those of the session and the connectors stay."""
+        settings = json.loads(
+            providers.cli_settings(self.provider, self.model, PLATFORM, extra_dirs(HOME), cwd=SESSION_DIR)
+        )
+        settings["disabledMcpjsonServers"] = disabled
+        return json.dumps(settings)
 
     async def _connect_alone(self) -> None:
         """`_connect` on its own: after whatever connect, reconnect or suspend is still running."""
@@ -529,14 +550,15 @@ class ClaudeBridge(QObject):
 
     async def _protect_session(self, data, tool_use_id, context):
         """PreToolUse for the tools that write files: the session's `.claude/` (hooks, agents) and `.mcp.json` run
-        commands of their own, outside `_ask_permission`, so no write to them is allowed in any mode.
+        commands of their own, outside `_ask_permission`, so no write to them is allowed in any mode. Nor to Estrela's
+        CLAUDE_CONFIG_DIR: its settings do the same, and it holds the chats and the login.
 
         Denied rather than asked: in Bypass the CLI never calls `can_use_tool` (the SDK says so: the callback is
         not consulted), and in Auto and «Aceptar ediciones» it approves edits by itself.
         """
         tool_input = data.get("tool_input") or {}
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-        if not is_protected_session_path(path, SESSION_DIR, data.get("cwd")):
+        if not is_protected_session_path(path, SESSION_DIR, data.get("cwd"), extra_roots=(config.CLAUDE_HOME,)):
             return {}
         return {
             "hookSpecificOutput": {
@@ -544,7 +566,8 @@ class ClaudeBridge(QObject):
                 "permissionDecision": "deny",
                 "permissionDecisionReason": (
                     "Estrela no deja cambiar los ajustes de su propia sesión (.claude/ ni .mcp.json, salvo las "
-                    f"skills): si hace falta, dile a {USER_NAME} que lo haga él."
+                    "skills) ni la carpeta donde guarda sus chats y su inicio de sesión: si hace falta, dile a "
+                    f"{USER_NAME} que lo haga él."
                 ),
             }
         }

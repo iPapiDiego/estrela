@@ -9,6 +9,7 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QLabel
 
@@ -31,6 +32,11 @@ from test_memory_window import MemoryBridge, make_window, notes  # noqa: F401 - 
 KEY = "sk-test-0123456789"
 CHAT = "11111111-aaaa"
 RESTORE_LAST_CHAT = window.MainWindow._restore_last_chat  # before the fixture of the window turns it off
+
+
+def repeating(win) -> list:
+    """Timers of the window that tick on their own: nothing is polled for the limits."""
+    return [t.interval() for t in win.findChildren(QTimer) if t.isActive() and not t.isSingleShot()]
 
 
 @pytest.fixture
@@ -113,7 +119,7 @@ def test_chatgpt_settings_login_send_and_sign_out_with_the_same_codex(engines, c
     bridge = win._bridge
     assert section.active == "gpt" and not section.key_field.isVisibleTo(section)
     assert not win.settings._account_section.isVisibleTo(win.settings)
-    assert win.usage.subscription and not win._limits_timer.isActive()
+    assert win.usage.subscription and not repeating(win)
     assert opened == []
 
     win.composer.input.setPlainText("Mi borrador")
@@ -358,7 +364,7 @@ def test_switching_from_claude_to_gpt_retires_one_bridge_and_makes_the_other(eng
     assert notes(win) == ["Proveedor: GPT (API key) · chat nuevo"]  # the old chat left the screen
     assert engines.disk["provider"] == "gpt-api" and win.provider_section.active == "gpt-api"
     assert not win.settings._account_section.isVisibleTo(win.settings)
-    assert not win.usage.subscription and not win._limits_timer.isActive()
+    assert not win.usage.subscription and not repeating(win)
 
 
 def test_what_the_old_bridge_says_after_the_switch_is_ignored(engines, monkeypatch):

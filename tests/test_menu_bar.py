@@ -306,6 +306,7 @@ def test_second_launch_exits_without_a_window(monkeypatch):
     monkeypatch.setattr(config, "PLATFORM", "macos")
     monkeypatch.setattr(single_instance, "send_toggle", lambda _name: True)
     monkeypatch.setattr(app, "QApplication", lambda *_: pytest.fail("created a second app"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", os.environ.get("CLAUDE_CONFIG_DIR", ""))  # app.main sets it: restored
     assert app.main() is None
 
 
@@ -841,6 +842,7 @@ def run_main(monkeypatch):
         monkeypatch.setattr(macos, "set_dock_icon", lambda _: None)
         monkeypatch.setattr(macos, "on_reopen", lambda slot: hooks.update(reopen=slot))
         monkeypatch.delenv("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", raising=False)
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", os.environ.get("CLAUDE_CONFIG_DIR", ""))  # app.main sets it: restored
         try:
             app.main()
         except SystemExit:

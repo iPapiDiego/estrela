@@ -228,6 +228,13 @@ def load(provider: providers.Provider) -> providers.Provider:
     return merge(provider, _saved(provider.id)[1])
 
 
+def is_known(provider: providers.Provider) -> bool:
+    """Whether `load` already says all that is offered: there is a saved list, or the provider gives none. If not,
+    the factory list alone may lack a newer model: the live one is still to come."""
+    asked = provider.native_models or provider.engine == providers.CODEX_ENGINE or provider.id in LIST_URLS
+    return bool(_saved(provider.id)[1]) or not asked
+
+
 def is_stale(provider_id: str) -> bool:
     at, models = _saved(provider_id)
     return not models or not 0 <= time.time() - at < TTL_S

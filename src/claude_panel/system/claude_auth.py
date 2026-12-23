@@ -1,6 +1,7 @@
 """Talk to the Claude Code CLI about the login: status, login (in a terminal), logout.
 
-The app never sees credentials: the CLI keeps them in ~/.claude/.
+The login is Estrela's own (core/claude_home.py): the processes run here inherit CLAUDE_CONFIG_DIR from the app.
+The app never sees credentials: the CLI keeps them (the keychain on macOS, that folder on Linux).
 """
 
 import shlex
@@ -15,6 +16,7 @@ from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 from claude_panel import config
 from claude_panel.config import CLAUDE_BIN
 from claude_panel.core.account import AccountStatus, parse_status
+from claude_panel.core.claude_home import CONFIG_VAR, STORAGE_VAR, TOKEN_VAR
 
 # macOS: `open` returns at once, so the app watches the login instead of waiting for the terminal.
 OPEN = "/usr/bin/open"
@@ -30,6 +32,9 @@ def login_script(claude: Path, folder: Path) -> str:
         f"folder={shlex.quote(str(folder))}\n"
         """trap '[ -d "$folder" ] && : > "$folder/done"' EXIT\n"""
         "trap 'exit 1' HUP INT TERM\n"  # closing the window also ends it
+        # Terminal does not inherit the environment of the app, and its shell may export another folder
+        f"export {CONFIG_VAR}={shlex.quote(str(config.CLAUDE_HOME))}\n"
+        f"unset {STORAGE_VAR} {TOKEN_VAR}\n"
         f"{shlex.quote(str(claude))} auth login\n"
     )
 

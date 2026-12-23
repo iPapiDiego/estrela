@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from claude_panel import config
-from claude_panel.core import providers
+from claude_panel.core import claude_home, providers
 
 API_PROVIDER_ID = "estrela-openai-api"  # «openai» is reserved by Codex for its own provider
 APPROVAL_POLICY = "untrusted"  # every command and every patch is asked for
@@ -160,6 +160,7 @@ def codex_env(base: Mapping[str, str]) -> dict[str, str]:
         if name not in dropped and not name.upper().endswith(_SECRET_SUFFIXES)
     }
     env["CODEX_HOME"] = str(config.CODEX_HOME)
+    claude_home.restore_shell(env)  # a `claude` started from that shell is the user's, not Estrela's
     return env
 
 

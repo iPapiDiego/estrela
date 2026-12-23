@@ -1,5 +1,7 @@
 """Los temporizadores de la ventana: ni un tic en reposo, y el CLI se para a los 5 minutos sin uso."""
 
+from PySide6.QtCore import QTimer
+
 from test_memory_window import make_window  # noqa: F401 - the fixture
 
 
@@ -12,13 +14,13 @@ def test_the_clock_only_ticks_while_an_answer_is_in_progress(make_window):  # no
     assert not win._clock.isActive()
 
 
-def test_the_plan_limits_are_only_polled_with_the_subscription(make_window):  # noqa: F811 - the fixture of the other module
+def test_nothing_polls_the_plan_limits_with_any_provider(make_window):  # noqa: F811 - the fixture of the other module
+    """They come with the answers: there is no file left to read every minute."""
     win = make_window()
-    assert win._limits_timer.isActive() and win._limits_timer.interval() == 60_000  # Claude by subscription
-    win._switch_provider("deepseek")
-    assert not win._limits_timer.isActive()  # nothing of claude.ai applies: no cache to read
-    win._switch_provider("claude")
-    assert win._limits_timer.isActive()
+    for provider in (None, "deepseek", "claude"):
+        if provider:
+            win._switch_provider(provider)
+        assert [t.interval() for t in win.findChildren(QTimer) if t.isActive() and not t.isSingleShot()] == []
 
 
 def test_five_minutes_without_use_stop_the_cli(make_window):  # noqa: F811 - the fixture of the other module

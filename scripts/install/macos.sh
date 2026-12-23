@@ -50,8 +50,8 @@ missing=0
 if CLAUDE=$(find_tool claude); then ok "Claude Code ($CLAUDE)"
 else
   missing=1
-  fail "No está Claude Code. Instálalo e inicia sesión:"
-  echo "      curl -fsSL https://claude.ai/install.sh | bash   y luego: claude  →  /login"
+  fail "No está Claude Code. Instálalo (la sesión se inicia después, dentro de Estrela):"
+  echo "      curl -fsSL https://claude.ai/install.sh | bash"
 fi
 if UV=$(find_tool uv); then
   ok "uv"

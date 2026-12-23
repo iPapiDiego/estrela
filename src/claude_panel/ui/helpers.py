@@ -3,7 +3,15 @@
 import re
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QFontDatabase, QGuiApplication, QPainter, QPainterPath, QPixmap, QTextDocument
+from PySide6.QtGui import (
+    QFontDatabase,
+    QGuiApplication,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QTextDocument,
+)
 from PySide6.QtWidgets import QLabel, QToolButton
 
 from claude_panel.core.text import strip_soft_breaks
@@ -58,6 +66,16 @@ def rounded(px: QPixmap, radius: float) -> QPixmap:
 
 def copy_text(text: str) -> None:
     QGuiApplication.clipboard().setText(strip_soft_breaks(text))
+
+
+class SoftLabel(QLabel):
+    """A selectable text with `soft_breaks`: Ctrl+C copies the selection without the invisible break points."""
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.Copy) and self.hasSelectedText():
+            copy_text(self.selectedText())
+        else:
+            super().keyPressEvent(event)
 
 
 def markdown_to_html(md: str, color: str = TEXT) -> str:

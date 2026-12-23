@@ -26,8 +26,8 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 if command -v claude >/dev/null; then ok "Claude Code ($(command -v claude))"
 else
-  fail "No está Claude Code. Instálalo e inicia sesión:"
-  echo "      curl -fsSL https://claude.ai/install.sh | bash   y luego: claude  →  /login"
+  fail "No está Claude Code. Instálalo (la sesión se inicia después, dentro de Estrela):"
+  echo "      curl -fsSL https://claude.ai/install.sh | bash"
   exit 1
 fi
 

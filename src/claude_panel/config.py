@@ -45,6 +45,8 @@ CACHE_DIR = _xdg("XDG_CACHE_HOME", ".cache")
 # Working directory of the Claude session. Lives outside the repo so the
 # assistant does not load the developer CLAUDE.md of this project.
 SESSION_DIR = STATE_DIR / "session"
+# CLAUDE_CONFIG_DIR of the Claude engine (core/claude_home.py): chats, settings and login apart from Claude Code's.
+CLAUDE_HOME = STATE_DIR / "claude"
 # CODEX_HOME of the GPT engine (config.toml, chats): the app's own, never the user's ~/.codex.
 CODEX_HOME = STATE_DIR / "codex"
 LAST_SESSION_FILE = STATE_DIR / "last_session"  # last chat of this app, reopened on start
@@ -65,7 +67,7 @@ APP_ICON = ROOT / "assets" / "estrela-icon.svg"  # the icon of Estrela: window, 
 CLAUDE_LOGO = ROOT / "assets" / "claude-chat.svg"  # the logo of Claude, only for Ajustes > Proveedor and the history
 TOGGLE_SCRIPT = ROOT / "scripts" / "toggle.sh"
 CLAUDE_BIN = Path(shutil.which("claude") or HOME / ".local/bin/claude")
-# Written by ~/.claude/statusline-command.sh (optional, see README).
+# Written by the statusline of the user's Claude Code. Estrela does not read it: it may be another account.
 USAGE_CACHE = HOME / ".cache" / "claude-uso.json"
 
 APP_ID = "claude-panel"  # Wayland app_id = KWin wmclass
@@ -106,11 +108,11 @@ def login_help(platform: str) -> str:
     """What the login card explains before opening the terminal."""
     if platform == "macos":
         return (
-            "El chat usa la cuenta de Claude Code de esta Mac. Se abrirá Terminal y luego el "
+            "El chat usa tu cuenta de Claude, con un inicio de sesión propio de Estrela. Se abrirá Terminal y luego el "
             "navegador para entrar con tu cuenta; cuando termines, el chat se conecta solo."
         )
     return (
-        "El chat usa la cuenta de Claude Code de esta PC. Se abrirá Konsole y luego el "
+        "El chat usa tu cuenta de Claude, con un inicio de sesión propio de Estrela. Se abrirá Konsole y luego el "
         "navegador para entrar con tu cuenta; al cerrar Konsole el chat se conecta solo."
     )
 

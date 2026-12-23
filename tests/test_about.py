@@ -166,6 +166,7 @@ def test_only_the_packaged_app_redirects(monkeypatch, frozen):
     monkeypatch.setattr(single_instance, "send_toggle", lambda _: False)
     monkeypatch.setattr(app.logs, "redirect_output", calls.append)
     monkeypatch.setattr(app, "QApplication", no_app)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", os.environ.get("CLAUDE_CONFIG_DIR", ""))  # app.main sets it: restored
     with pytest.raises(Stop):
         app.main()
     assert calls == ([config.LOG_FILE] if frozen else [])

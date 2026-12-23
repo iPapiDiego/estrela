@@ -92,6 +92,23 @@ servidor.
 
 ---
 
+## Estrela separada de Claude Code (2026-12-23, sin publicar)
+
+- [x] Sin las skills de fábrica ni la memoria automática de Claude Code.
+- [x] Carpeta propia (`core/claude_home.py`): chats, ajustes e inicio de sesión aparte; los chats anteriores se copian; sin el
+  `CLAUDE.md`, las rules, las skills ni los agentes del usuario.
+- [x] Sin los `.mcp.json` ni `AGENTS.md` de carpetas por encima de la sesión; los comandos del agente usan la carpeta de Claude
+  Code; una sola copia de chats a la vez; el chat dice si la copia falló o si se retiró el modelo elegido.
+- [ ] Por probar en la app real: que los conectores de claude.ai siguen con un `~/.mcp.json` presente, y en Fedora `flock`, el
+  guion con zsh y la tarjeta de inicio de sesión con letra grande.
+- [ ] Por probar en la app real, en macOS y en Fedora: iniciar sesión desde la tarjeta (Terminal y Konsole), un turno, retomar y
+  compactar un chat copiado, los conectores, el modo Plan, el modo Auto y que no aparezca nada nuevo en `~/.claude`. En Fedora,
+  además, los permisos de `.credentials.json`.
+- [ ] El agente puede leer sin tarjeta los archivos de la carpeta personal, también las credenciales en archivo de `~/.claude` y de
+  la carpeta de Estrela. Decidir si se deniega.
+
+---
+
 ## Fase 0 · macOS (prioridad alta)
 
 Un solo repo y una sola rama: lo de cada sistema va en `system/`, `scripts/` y `templates/`,

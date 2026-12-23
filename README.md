@@ -53,16 +53,38 @@ paquetes de Fedora, juegos, ProtonDB, diagnóstico y organizar documentos
 ([`templates/skills/`](templates/skills/): `common/`, `linux/` y `macos/`; la sesión ve las
 comunes y las de su sistema). En macOS pide root con la ventana de contraseña del sistema y trae
 habilidades para los ajustes de macOS, Homebrew, diagnóstico y organizar documentos.
-Usa los MCP que agregues con `claude mcp add --scope user` y, con Claude por suscripción, también tus conectores de claude.ai.
+Con Claude por suscripción usa también los conectores de la cuenta de claude.ai con la que entres en Estrela.
 
-Las skills que trae Claude Code de fábrica y su memoria automática no se usan en Estrela. Los chats todavía se guardan
-donde los de Claude Code (`~/.claude`).
+Estrela va aparte de Claude Code: no usa sus skills (ni las tuyas ni las de fábrica), su memoria, tus `CLAUDE.md` ni los
+MCP que agregues con `claude mcp add`, y sus chats no salen en Claude Code (ver [«Dónde viven tus chats»](#dónde-viven-tus-chats)).
+Tampoco lee los `CLAUDE.md`, `AGENTS.md` ni `.mcp.json` de tu carpeta personal ni de otras por encima de la suya. Y un
+`claude` que arranque desde un comando es el tuyo de Claude Code, con su carpeta y su inicio de sesión, no el de Estrela.
 
 Además de las de serie puedes tener **skills propias** (hasta 15): en *Ajustes > Skills* agregas una carpeta con un
 `SKILL.md`, la apagas o la borras, y también puedes pedirle a Estrela que la cree (siempre te pregunta antes, también en
 Bypass). Los cambios llegan al siguiente chat.
 
-Usa la suscripción de Claude Code con la que hayas iniciado sesión en esa PC, o, si prefieres, otro [proveedor](#proveedores).
+Usa tu suscripción de Claude, con un inicio de sesión propio de Estrela, o, si prefieres, otro [proveedor](#proveedores).
+
+### Dónde viven tus chats
+
+Estrela guarda sus chats, sus ajustes y su inicio de sesión de Claude en una carpeta suya,
+`~/.local/state/claude-panel/claude` (en Linux y en macOS; en macOS la sesión se guarda en el llavero). Claude Code, en la
+terminal, sigue usando la suya (`~/.claude`): ninguno ve los chats del otro.
+
+- **Hay que iniciar sesión una vez en Estrela**, aunque ya la tengas en la terminal: lo pide una tarjeta en el chat. Puedes
+  usar la misma cuenta u otra, y cerrar sesión en una no cierra la otra. Con una key de API o con GPT no cambia nada.
+- **Tus chats anteriores se copian** solos la primera vez que abres esta versión. Los originales no se tocan ni se borran.
+  Si algo no se puede copiar, la app abre igual, lo dice en el chat y lo reintenta la próxima vez.
+- Las barras «5 h» y «Semana» aparecen con la primera respuesta de cada vez que abres la app.
+- Estrela sigue pudiendo trabajar con los archivos de tu carpeta personal, incluidos los de `~/.claude`; lo que no hace es
+  cargarlos como su configuración.
+- **Para volver atrás**, instala la versión anterior (la 1.8.0: el `.dmg` de
+  [Releases](https://github.com/iPapiDiego/estrela/releases), o `git checkout v1.8.0 && scripts/install.sh`) y deja sin
+  marcar «Instalar actualizaciones automáticamente». Vuelve a usar la sesión de la terminal y los chats de `~/.claude`;
+  los que hayas creado o continuado después solo están en la carpeta de Estrela, que no se borra. Si más adelante
+  actualizas otra vez, **lo que hayas escrito en la 1.8.0 después de la primera actualización no pasa** a la versión nueva:
+  la copia se hace una sola vez (esos chats siguen en `~/.claude`).
 
 ### Ventana, cola y avisos
 
@@ -71,7 +93,8 @@ Usa la suscripción de Claude Code con la que hayas iniciado sesión en esa PC, 
   escritura está vacía).
 - **Avisos:** si no estás mirando la ventana, te avisa con una notificación cuando pide permiso o cuando termina.
 - **Tu cuenta de Claude:** con la suscripción puedes iniciar y cerrar sesión (y así cambiar de cuenta) desde
-  *Ajustes > Cuenta de Claude*; si falta la sesión, el chat muestra una tarjeta con **Iniciar sesión**.
+  *Ajustes > Cuenta de Claude*; si falta la sesión, el chat muestra una tarjeta con **Iniciar sesión**. Es la sesión de
+  Estrela: la de Claude Code en la terminal no cambia.
 - **Ventana:** eliges ancho y alto en *Ajustes > Ventana*, o la estiras desde los bordes; se mueve arrastrando la cabecera.
 - **Sesión:** al abrirse retoma tu último chat. Tras 5 minutos sin uso apaga el proceso de Claude Code (o de Codex) para no gastar
   memoria; el siguiente mensaje lo vuelve a arrancar y el chat sigue donde estaba.
@@ -82,12 +105,11 @@ Lo normal en macOS es la app en un `.dmg`: no hace falta Python, `uv` ni clonar 
 Es para **Mac con Apple silicon** (arm64); no hay versión para Intel.
 
 1. Instala [Claude Code](https://claude.ai/code). Es **obligatorio**, también con otro proveedor (para GPT instala además
-   [Codex](#gpt-con-codex)). Iniciar sesión (una
-   vez) solo hace falta si vas a usar Claude por suscripción; con una key de API, no:
+   [Codex](#gpt-con-codex)). No hace falta iniciar sesión en la terminal: con Claude por suscripción se entra una vez
+   dentro de Estrela, y con una key de API no se entra:
 
    ```bash
    curl -fsSL https://claude.ai/install.sh | bash
-   claude    # solo para Claude por suscripción: dentro, /login y luego /exit
    ```
 
 2. Descarga `claude-panel-X.Y.Z-arm64.dmg` de [Releases](https://github.com/iPapiDiego/estrela/releases/latest),
@@ -124,7 +146,9 @@ Aplicaciones» y no se actualiza ni se abre al iniciar sesión hasta entonces.
 
 Desactiva «Abrir al iniciar sesión» en Ajustes, elige «Salir» en su menú y arrastra Estrela a la
 papelera. Tus notas, preferencias, skills, memoria y caché quedan en `~/.local/state/claude-panel`, `~/.config/claude-panel` (ahí
-están `skills/` y `memory/`) y `~/.cache/claude-panel`; bórralos a mano si no los quieres. El historial lo guarda Claude Code en `~/.claude`.
+están `skills/` y `memory/`) y `~/.cache/claude-panel`; bórralos a mano si no los quieres. Los chats de Estrela están en
+`~/.local/state/claude-panel/claude`; lo de Claude Code (`~/.claude`) no se toca. La sesión de Claude que iniciaste en
+Estrela queda en el llavero: ciérrala en Ajustes antes de desinstalar si no la quieres ahí.
 Las keys de los proveedores siguen en el llavero (servicio `claude-panel`): usa «Borrar key» en *Ajustes > Proveedor*
 antes de desinstalar, o bórralas después en «Acceso a Llaveros».
 Si antes la instalaste con el script, corre primero `scripts/uninstall.sh`: así no quedan dos apps iguales.
@@ -138,16 +162,14 @@ En Fedora:
 
 ```bash
 sudo dnf install python3-pyside6 qt6-qttools spectacle uv
-curl -fsSL https://claude.ai/install.sh | bash   # Claude Code
-claude    # dentro: /login con tu cuenta, luego /exit (solo si usarás Claude por suscripción)
+curl -fsSL https://claude.ai/install.sh | bash   # Claude Code (la sesión se inicia después, en Estrela)
 ```
 
-En macOS necesitas [Claude Code](https://claude.ai/code) instalado (con la sesión iniciada solo si usarás Claude por
-suscripción) y [uv](https://docs.astral.sh/uv/). No usa `sudo` ni Homebrew.
+En macOS necesitas [Claude Code](https://claude.ai/code) instalado (la sesión se inicia después, en Estrela) y
+[uv](https://docs.astral.sh/uv/). No usa `sudo` ni Homebrew.
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash     # Claude Code
-claude                                             # dentro: /login, luego /exit (solo para Claude por suscripción)
 curl -LsSf https://astral.sh/uv/install.sh | sh    # uv (o: brew install uv)
 uv python install 3.12                             # el Python que usará la app
 ```
@@ -206,9 +228,9 @@ abierto a mano, ciérrala con «Salir» y ábrela otra vez.
 cd ~/.local/share/claude-panel && scripts/uninstall.sh
 ```
 
-Conserva tus notas, preferencias, skills, memoria y caché, y las keys de los proveedores en el llavero; con `--purge-data`
-borra todo eso. El historial de chats lo guarda
-Claude Code en `~/.claude` y no se toca. Si instalaste una versión vieja en Fedora, el icono que
+Conserva tus chats, notas, preferencias, skills, memoria y caché, y las keys de los proveedores en el llavero; con
+`--purge-data` borra todo eso (en macOS la sesión de Claude queda en el llavero: ciérrala antes en Ajustes). Lo de Claude
+Code (`~/.claude`) no se toca. Si instalaste una versión vieja en Fedora, el icono que
 ponía en la barra de arriba lo quita el instalador actual; si desinstalas sin actualizar, quítalo a mano (clic derecho en el
 panel → «Entrar en modo de edición» → «Quitar» sobre el icono de Claude).
 
@@ -227,7 +249,7 @@ historial de cada chat es de su proveedor). Cambiar nunca cierra tu sesión de C
 
 | Proveedor | Imágenes y ojo | Búsqueda web | Modo Auto | Notas |
 |---|---|---|---|---|
-| **Claude** (suscripción de Claude Code) | sí | sí | sí | Usa tu sesión de Claude Code y muestra los límites «5 h» y «Semana». |
+| **Claude** (suscripción) | sí | sí | sí | Usa la sesión que inicias en Estrela y muestra los límites «5 h» y «Semana». |
 | **Claude** (API key) | sí | sí | sí | Gasta de tu saldo de la API. Por probar con key real. |
 | **DeepSeek** | solo con Flash | sí | no | Pro no ve imágenes. |
 | **Kimi** | sí | no | no | |
@@ -457,12 +479,3 @@ venv/bin/python scripts/make-screenshots.py                    # solo macOS (pan
 ## Licencia
 
 [MIT](LICENSE) © 2026 Diego AP ([iPapiDiego](https://github.com/iPapiDiego)).
-
-## Opcional: medidores 5 h / semana al abrir
-
-La ventana los recibe de Claude al conversar. Para verlos desde que se abre,
-agrega esto en tu `~/.claude/statusline-command.sh` (donde ya tengas `$input`):
-
-```bash
-printf '%s' "$input" | jq -c '.rate_limits' > "$HOME/.cache/claude-uso.json" 2>/dev/null
-```

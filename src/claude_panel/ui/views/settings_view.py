@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from claude_panel import config
 from claude_panel.core import providers, window_size
 from claude_panel.core.account import AccountStatus
+from claude_panel.core.text import soft_breaks
 from claude_panel.system.bundle import APP_NAME
 from claude_panel.theme.fonts import pt, ui_family
 from claude_panel.theme.palette import ERROR_TEXT, GREEN, MUTED, YELLOW
@@ -22,7 +23,7 @@ from claude_panel.ui.components.elided_combo import ElidedCombo
 from claude_panel.ui.components.flow_layout import FlowLayout
 from claude_panel.ui.components.smooth_scroll import SmoothScroll
 from claude_panel.ui.components.wrap_check import WrapCheckBox
-from claude_panel.ui.helpers import AccentIcon
+from claude_panel.ui.helpers import AccentIcon, SoftLabel
 
 PAUSE_LABELS = ((1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hora"), (0, "Nunca"))
 
@@ -94,15 +95,17 @@ class SettingsView(QWidget):
         head.addWidget(pic)
         head.addWidget(heading, 1)
         col.addLayout(head)
-        self._email = QLabel("Comprobando…")
+        self._email = SoftLabel("Comprobando…")
         self._email.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._email.setWordWrap(True)  # a long address wraps (with `soft_breaks`) instead of widening the page
         self._details = QLabel("")
         self._details.setObjectName("muted")
         self._details.setWordWrap(True)
         col.addWidget(self._email)
         col.addWidget(self._details)
         note = QLabel(
-            "Es la sesión de Claude Code de esta PC (la misma de la terminal). La app no guarda contraseñas ni claves."
+            "Este inicio de sesión es solo de Estrela: cerrarlo o cambiarlo aquí no toca el de Claude Code. "
+            "La app no guarda contraseñas ni claves."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
@@ -183,11 +186,11 @@ class SettingsView(QWidget):
         self._status.setText(status.error)
         self._status.setVisible(bool(status.error))
         if status.logged_in:
-            self._email.setText(status.email or "Sesión iniciada")
+            self._email.setText(soft_breaks(status.email or "Sesión iniciada"))
             parts = [p for p in (status.organization, f"Plan {status.plan}" if status.plan else "") if p]
             if status.expires_at:
                 parts.append(f"sesión válida hasta el {status.expires_at:%d/%m/%Y}")
-            self._details.setText(" · ".join(parts))
+            self._details.setText(soft_breaks(" · ".join(parts)))
             self._login.setText("Cambiar de cuenta")
             self._logout.show()
         else:

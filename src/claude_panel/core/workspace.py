@@ -1,5 +1,7 @@
 """Folders the assistant can work in, folders it must ignore, and the skills it loads."""
 
+import errno
+import json
 import os
 import re
 import stat
@@ -26,6 +28,11 @@ MAC_REMOTE_FS_TYPES = {"smbfs", "nfs", "afpfs", "webdav", "macfuse", "osxfuse"}
 MAC_MOUNT = "/sbin/mount"
 # A .claude/skills folder with this file belongs to the app; without it, to the user.
 MANAGED_MARK = ".claude-panel-managed"
+MCP_FILE = ".mcp.json"
+# Measured with the CLI 2.1.357: it starts no server of a .mcp.json over 2 MiB. Up to the second size a file is read
+# here anyway (another CLI may allow more); past it, nobody knows what is inside.
+CLI_MCP_BYTES = 2 * 1024 * 1024
+MAX_MCP_BYTES = 4 * 1024 * 1024
 
 
 def remote_mounts(mounts_text: str) -> list[Path]:
@@ -205,6 +212,64 @@ def _is_protected(
             if _hard_linked(original):
                 return True
     return False
+
+
+def mcp_servers_above(session_dir: Path) -> list[str] | None:
+    """The servers of the `.mcp.json` of every folder above the session, the ones the CLI would start by itself,
+    with no permission card: all of them but the names the session's own file defines (that one wins).
+
+    None if a file above cannot be read here and the CLI might read it (too big, too nested, a failing disk): the
+    caller then loads no `.mcp.json` at all. A file the CLI cannot use either (missing, not a regular file, no
+    permission, not JSON) has no servers. Nothing is run; links are followed, as the CLI does.
+    """
+    above: dict[Path, None] = {}
+    for path in (Path(os.path.abspath(session_dir)), Path(os.path.realpath(session_dir))):
+        above.update(dict.fromkeys(path.parents))
+    names: dict[str, None] = {}
+    for folder in above:
+        servers = _mcp_servers(folder / MCP_FILE, MAX_MCP_BYTES)
+        if servers is None:
+            return None
+        names.update(dict.fromkeys(servers))
+    # the session's file, only what the CLI surely takes from it: an entry it skips leaves the one above in place
+    own = _mcp_servers(Path(session_dir) / MCP_FILE, CLI_MCP_BYTES, strict=True) or {}
+    return [name for name in names if not _is_server(own.get(name))]
+
+
+def _is_server(entry: object) -> bool:
+    return isinstance(entry, dict) and any(isinstance(entry.get(key), str) for key in ("command", "url"))
+
+
+def _mcp_servers(path: Path, limit: int, *, strict: bool = False) -> dict | None:
+    """`mcpServers` of one file ({} if it has none for the CLI); None if it cannot be known. `strict`: no NaN nor
+    Infinity, which the CLI rejects (reading more than it does is harmless above, not for the session)."""
+    try:
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode):  # a folder, a FIFO, a device: never opened, it could block or not end
+            return {}
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return {}  # the CLI runs as this user: it cannot read it either
+    except OSError as error:
+        return {} if error.errno == errno.ELOOP else None
+    if len(data) > limit:
+        return None
+
+    def reject(value: str):
+        raise ValueError(value)
+
+    try:  # as the CLI reads it: a BOM is skipped and bytes that are not UTF-8 are replaced
+        content = json.loads(
+            data.decode("utf-8", errors="replace").removeprefix("\ufeff"),
+            **({"parse_constant": reject} if strict else {}),
+        )
+    except RecursionError:
+        return None  # the CLI takes deeper files than Python
+    except ValueError:
+        return {}
+    servers = content.get("mcpServers") if isinstance(content, dict) else None
+    return servers if isinstance(servers, dict) else {}
 
 
 def _hard_linked(path: Path) -> bool:

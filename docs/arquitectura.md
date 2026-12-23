@@ -213,7 +213,7 @@ flowchart LR
 - **En `options.env` y en el `env` del `settings` inline.** El SDK arma el entorno de la CLI como `{**os.environ, **options.env}`:
   `options.env` gana al shell; el `env` del `settings` inline gana al `env` de un `.claude/settings.json` de la sesión (que Claude
   puede escribir) y por eso `provider_env` se repite ahí. Lo que la app pasa de verdad es `cli_settings`: ese
-  `helper_settings` más lo que deja fuera a Claude Code (ver [Estrela separada de Claude Code](#estrela-separada-de-claude-code)). Nada va a `os.environ`. Y la CLI instalada trata una variable **vacía** como
+  `helper_settings` más lo que deja fuera a Claude Code (ver [Estrela separada de Claude Code](#estrela-separada-de-claude-code)). Nada de esto va a `os.environ` (ahí solo `CLAUDE_CONFIG_DIR`, la carpeta de Estrela). Y la CLI instalada trata una variable **vacía** como
   ausente (comprobado con `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL` y `CLAUDE_CODE_USE_BEDROCK`; la
   prueba lenta `test_the_installed_cli_reads_empty_credentials_as_none` lo repite). Por eso `provider_env` devuelve **todas**
@@ -269,8 +269,10 @@ flowchart LR
   ayuda de key avisa de que la del Coding Plan es otra distinta de la de la API (`Provider.key_note`). La búsqueda web solo existe en
   Claude y DeepSeek. `key_check` prueba cada key con el modelo pequeño del proveedor y en su URL. Si `capabilities(...).web_search`
   es False, `ClaudeBridge._options` pone `WebSearch` en `disallowed_tools` (nunca en `allowed_tools`); el resto de permisos no cambia.
-- **Uso fuera de la suscripción** (`UsageStrip`): «5 h» y «Semana» son los límites del plan de Claude y solo se muestran, se leen
-  (`MainWindow._refresh_limits_from_cache`, `_on_rate_limits`) y se consultan con la suscripción (`UsageStrip.set_subscription`); con `claude-api` y el resto se
+- **Uso fuera de la suscripción** (`UsageStrip`): «5 h» y «Semana» son los límites del plan de Claude y solo se muestran y se
+  reciben (`MainWindow._on_rate_limits`) con la suscripción (`UsageStrip.set_subscription`). Llegan con las respuestas: hasta la
+  primera quedan vacías. No se lee `~/.cache/claude-uso.json`, que escribe la statusline del Claude Code de la terminal y puede
+  ser de otra cuenta. Con `claude-api` y el resto se
   ocultan y no se llama a nada de claude.ai. En su lugar: los tokens del chat («Tokens 12,3 k ↑ · 1,4 k ↓», sin dinero; la suma de
   `ResultMessage.usage`: entrada nueva + caché leída + caché escrita, y salida; `core/usage.Tokens`, señal `ClaudeBridge.token_usage`)
   y el contexto. Las señales de uso llevan la generación del chat (`usage_generation`): la ventana descarta las que llegan tarde de
@@ -491,8 +493,8 @@ flowchart LR
   versión hay que repetir las pruebas.
 - **Cómo contesta el puente** (`CodexBridge._on_request`), en este orden:
   1. Lo que no sea del turno en curso (otro chat, otro Codex, tras «Detener») se deniega.
-  2. **Rutas protegidas**, solo en los parches: `SESSION/.claude/` (salvo `skills/`), `SESSION/.mcp.json`, `CODEX_HOME` y cualquier
-     `.codex`. Se deniegan en todos los modos, con aviso en el chat, y se vuelven a mirar después de la tarjeta. Un parche que no dice
+  2. **Rutas protegidas**, solo en los parches: `SESSION/.claude/` (salvo `skills/`), `SESSION/.mcp.json`, `CODEX_HOME`, el
+     `CLAUDE_CONFIG_DIR` de Estrela y cualquier `.codex`. Se deniegan en todos los modos, con aviso en el chat, y se vuelven a mirar después de la tarjeta. Un parche que no dice
      qué archivos cambia se deniega. Los comandos de shell no pasan por aquí: decide la tarjeta (en Bypass, nadie).
   3. **Modo:** en Bypass, `accept`.
   4. Las reglas comunes de `core/permissions.py:decide` (las mismas que usa `ClaudeBridge`).
@@ -684,6 +686,14 @@ enlaces, ignora mayúsculas, cuenta las rutas relativas desde la sesión y desde
 archivo de `skills/` con enlaces duros y deniega una ruta ilegible (un NUL). El hook no ve lo que escriba un comando de
 `Bash`: ahí decide la tarjeta de permiso (en Auto decide el clasificador de la CLI y en Bypass no pregunta nadie).
 
+Tampoco se puede escribir en el `CLAUDE_CONFIG_DIR` de Estrela (`config.CLAUDE_HOME`, entero): sus ajustes ejecutan comandos y
+ahí están los chats y, en Linux, el inicio de sesión. Por eso el archivo de plan del modo Plan, que la CLI escribe con `Write`
+y por defecto dentro de esa carpeta, va a `SESSION/plans/` (`plansDirectory` en `cli_settings`).
+
+Leer es otra cosa: la carpeta personal es una carpeta de trabajo, así que la CLI lee sin tarjeta los archivos de `~/.claude` y
+los de la carpeta de Estrela, incluidas las credenciales que haya en archivo (`.credentials.json`; comprobado con la CLI 2.1.357
+y archivos falsos).
+
 ### Herramientas propias (`mcp__panel__*`)
 
 `_options` registra el servidor `panel` (`mcp_servers`) con sus herramientas. No están en `allowed_tools`: el CLI
@@ -760,7 +770,7 @@ La interfaz de `system/` es la misma; cada módulo elige según `config.PLATFORM
 | Ventana activa (`active_window.py`) | Script residente de KWin `claude-panel-watch` (`kwin_watch.py`) que avisa por D-Bus (`SetActiveWindow`) | `CGWindowListCopyWindowInfo` con `ctypes`; carpeta o URL con `osascript` |
 | Captura sin preguntar (`capture.grab`) | `spectacle -b -n -f` y recorte de la ventana (la ventana de Estrela se aparta antes: `ui/capture_cover.py`) | `screencapture -l` (la ventana) o `-m` (la pantalla principal) |
 | Notificación | `notify-send` con «Abrir» | La del icono de la barra de menús (clic: abre la ventana); si macOS no la presenta o no hay `.app`, `osascript` (los textos van como argumentos, `on run argv`) |
-| Iniciar sesión | Konsole; la app espera a que se cierre | Terminal.app con un `.command` en una carpeta temporal privada; la app consulta `claude auth status` cada 3 s (máximo 5 min) |
+| Iniciar sesión | Konsole, que hereda `CLAUDE_CONFIG_DIR`; la app espera a que se cierre | Terminal.app con un `.command` en una carpeta temporal privada, que exporta `CLAUDE_CONFIG_DIR` (Terminal no hereda el entorno de la app); la app consulta `claude auth status` cada 3 s (máximo 5 min) |
 | Abrir / ocultar | Icono de la bandeja del sistema (minimiza; vuelve con un script de KWin, `kwin_watch.show_script`) y `toggle.sh` (Meta+C: pid + KWin, que minimiza o trae la ventana sin pasar por la app) | Icono de la barra de menús; una segunda ejecución alterna la primera |
 | Posición de la ventana | D-Bus + KWin | La app la coloca y la guarda (`window_size.place`) |
 | Carpetas lentas | `/proc/self/mounts` | `mount`, `~/Library/CloudStorage/*` y `~/Library/Mobile Documents` |
@@ -962,7 +972,8 @@ scripts/uninstall/{linux,macos}.sh
 - **GPU en Linux:** si `lspci` no encuentra ninguna, el resumen del sistema dice «desconocida» y el instalador sigue.
 - Los dos desinstaladores conservan las notas, preferencias, skills, memoria, caché y las keys del llavero salvo con
   `--purge-data` (que borra también las keys, con el código de la app y antes de quitar el `venv`), y nunca tocan
-  `~/.claude`. Lo nuevo que instale un sistema hay que quitarlo también en su desinstalador.
+  `~/.claude`. Los chats y el inicio de sesión de Estrela están en su carpeta de estado (`claude/`): se conservan y se purgan
+  con ella (en macOS la sesión queda en el llavero). Lo nuevo que instale un sistema hay que quitarlo también en su desinstalador.
 
 ## Notas de la sesión
 
@@ -978,8 +989,9 @@ nombrar el modelo, que puede cambiar a mitad del chat.
 
 ## Acceso, skills y conectores
 
-- `add_dirs`: la carpeta personal y las bibliotecas de Steam fuera de ella
-  (`core/workspace.py:extra_dirs`, lee `libraryfolders.vdf`).
+- `permissions.additionalDirectories` de los ajustes en línea: la carpeta personal y las bibliotecas de Steam fuera de ella
+  (`core/workspace.py:extra_dirs`, lee `libraryfolders.vdf`). Da acceso a sus archivos y nada más: `add_dirs` (`--add-dir`)
+  cargaba además las skills, comandos y agentes del `.claude/` de cada carpeta, o sea los de Claude Code.
 - Montajes de nube o red (Google Drive con rclone, sshfs, NFS, SMB) se detectan con
   `read_remote_mounts` (ver la tabla de arriba). El prompt le dice a Claude que los ignore
   salvo que el usuario los pida: no se bloquean, solo son lentos.
@@ -989,8 +1001,9 @@ nombrar el modelo, que puede cambiar a mitad del chat.
   otro sistema (apuntan «Solo Linux: aquí no se usa» y no se enlazan). `link_skills` enlaza en la sesión las de este sistema que
   no estén apagadas (preferencia `skills_disabled`); con el mismo nombre gana la de serie. Se relinkea al cambiar algo.
 - Skills: `setting_sources=["project"]` carga `SESSION/.claude/skills`, una carpeta que gestiona la app (marcada con `.claude-panel-managed`) con un enlace por skill: las de `templates/skills/common/` y las de `templates/skills/<config.PLATFORM>/` (`linux` o `macos`). Si esa carpeta no tiene la marca, es del usuario y no se toca. No se usa `skills="all"`: el SDK metería `Skill` en `allowed_tools` y se aprobaría sin preguntar.
-- MCP: la sesión ve los conectores de la cuenta de claude.ai y los añadidos con
-  `claude mcp add --scope user`. Ajustes los lista con `get_mcp_status()`.
+- MCP: la sesión ve los conectores de la cuenta de claude.ai con la que se entró en Estrela. Los de
+  `claude mcp add --scope user` son de Claude Code y no se cargan (`setting_sources` sin `user`). Ajustes los lista con
+  `get_mcp_status()`.
 
 ## Estrela separada de Claude Code
 
@@ -1003,8 +1016,12 @@ los proveedores:
 |---|---|
 | `disableBundledSkills: true` | Las skills y workflows de fábrica de Claude Code (`code-review`, `loop`, `dataviz`, `claude-api`…). Las de `.claude/skills` de la sesión (las de Estrela y las del usuario) siguen. Existe desde la CLI 2.1.169; una anterior lo ignora. |
 | `skillOverrides: {"plugin-authoring": "off"}` | La skill de fábrica que el ajuste anterior deja a la vista del modelo (comprobado con la CLI 2.1.357). |
-| `autoMemoryEnabled: false` | La memoria automática de Claude Code (`~/.claude/projects/…/memory`): ni la lee ni la escribe. La memoria de Estrela (`core/memory.py`) no cambia. |
+| `autoMemoryEnabled: false` | La memoria automática de Claude Code (`projects/…/memory`): ni la lee ni la escribe. La memoria de Estrela (`core/memory.py`) no cambia. |
 | `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"` | Lo mismo, contra la variable a `0`. |
+| `claudeMdExcludes` | `~/.claude/**` y los `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/CLAUDE.md`, `.claude/AGENTS.md` y `.claude/rules/**` de todas las carpetas por encima de la sesión (y, en el repaso, de la suya), donde están y como se enlazan. `AGENTS.md` porque, sin un `CLAUDE.md` que cargar, la CLI lee ese. Los de la sesión siguen. |
+| `permissions.additionalDirectories` | (solo el chat) En vez de `add_dirs`: acceso a la carpeta personal sin cargar sus skills, comandos ni agentes. No añade ninguna regla de permiso. |
+| `cleanupPeriodDays: 3650` | De fábrica la CLI borra los chats de más de 30 días. |
+| `plansDirectory: "plans"` | El plan del modo Plan se escribe en la sesión y no dentro de la carpeta de Estrela, que está protegida. |
 
 - Los ajustes en línea ganan a `.claude/settings.json` de la sesión y al shell del usuario; solo los de una organización
   (`managed-settings`) van por encima.
@@ -1012,14 +1029,54 @@ los proveedores:
   `settings.json` de la sesión, gana a `autoMemoryEnabled: false` (comprobado con la CLI 2.1.357). Solo el `env` en línea
   gana a las dos. Va ahí y no en `options.env`. El `Bash` de la sesión hereda la variable: un `claude` que se arranque
   desde él tampoco usa la memoria automática.
+- En `claudeMdExcludes`, un paréntesis, corchete o llave de la ruta va como `?`: con la ruta tal cual la CLI los lee como
+  patrón y carga el archivo, y la barra invertida no los escapa (comprobado con la CLI 2.1.357).
+- **`.mcp.json` de carpetas de arriba:** la CLI arranca sin tarjeta los servidores del `.mcp.json` de cualquier carpeta por
+  encima de la de trabajo (`~`, `~/.local`…). En cada conexión, `core/workspace.py:mcp_servers_above` lee esos archivos (sin
+  ejecutar nada) y el chat pone sus nombres en `disabledMcpjsonServers`, menos los que defina el de la sesión; siguen el
+  servidor `panel`, los conectores de claude.ai y el `.mcp.json` de la sesión. Medido con la CLI 2.1.357: no usa un archivo
+  que no es JSON, de más de 2 MiB, sin permiso o que no es un archivo normal, así que no aportan nombres. Uno de más de 4 MiB,
+  demasiado anidado o con un fallo de lectura no se puede saber qué trae: esa conexión va con `strict_mcp_config` (solo
+  `panel`). El repaso de memoria siempre usa `strict_mcp_config`.
 - Los comandos propios de la CLI (`/init`, `/doctor`…) se pueden seguir escribiendo, pero el modelo no los ve como skills.
 - Comprobación real sin mandar nada a un modelo (`tests/test_isolation.py`, con `CLAUDE_PANEL_REAL_CLI=1`): con
   `CLAUDE_CONFIG_DIR` temporal, `get_server_info` no lista las de fábrica y `get_context_usage` enseña solo skills de la
   sesión y ninguna memoria `AutoMem`, aunque el `settings.json` de la sesión intente volver a encenderlo todo.
 
-**Falta** (parte 2, con una carpeta de configuración propia): los **chats** de Estrela siguen en `~/.claude/projects`, así
-que Claude Code puede verlos; el inicio de sesión es el mismo; y los conectores de la cuenta y los de
-`claude mcp add --scope user` siguen llegando a Estrela.
+### Carpeta propia: chats e inicio de sesión
+
+`app.main` llama a `core/claude_home.py:prepare()` antes de crear la ventana (y después de comprobar que no hay otra abierta);
+importar el paquete no hace nada.
+
+- Pone `CLAUDE_CONFIG_DIR` = `config.CLAUDE_HOME` (`~/.local/state/claude-panel/claude`, 0700) en el entorno del **proceso**,
+  pisando la del shell: el SDK busca el historial (`list_sessions`, `get_session_messages`) mirando `os.environ`, no
+  `options.env`. La heredan todas las CLI (chat, repaso, `claude auth`). Quita `CLAUDE_SECURESTORAGE_CONFIG_DIR`, que haría
+  compartir el inicio de sesión, y `CLAUDE_CODE_OAUTH_TOKEN`, que haría entrar a Estrela con la cuenta del shell (el
+  `.command` de macOS hace `unset` de las dos, y `provider_env` deja el token vacío).
+- **Los comandos del agente no van en la carpeta de Estrela.** `prepare()` escribe `claude/bash-env.sh` y pone su ruta en
+  `CLAUDE_ENV_FILE`: la CLI lo ejecuta antes de cada comando de `Bash` y `Monitor`, en el mismo shell (comprobado con bash y
+  zsh). Devuelve `CLAUDE_CONFIG_DIR` y `CLAUDE_SECURESTORAGE_CONFIG_DIR` a lo que exportaba el shell del usuario, o las
+  quita: un `claude` lanzado desde ahí es el de Claude Code. El permiso se sigue pidiendo sobre el comando original. El agente
+  no puede escribir el guion (está en la carpeta protegida) y el `CLAUDE_ENV_FILE` del usuario no se encadena. Un
+  `settings.json` de la sesión con `env.CLAUDE_ENV_FILE` (solo lo puede escribir el usuario) ganaría. El shell de GPT recibe
+  lo mismo por `codex_config.codex_env`.
+- Si no lo tiene, escribe en la carpeta un `settings.json` con `cleanupPeriodDays: 3650`. Las sesiones de la app no lo leen
+  (`setting_sources` sin `user`; les llega en línea), pero un `claude` que corra con esta carpeta sin esos ajustes borraría
+  los chats de más de 30 días (comprobado con la CLI 2.1.357 y chats falsos).
+- El inicio de sesión es propio: en Linux, `.credentials.json` en la carpeta; en macOS, una entrada del llavero que depende de
+  ella. Cerrar sesión o cambiar de cuenta en Estrela no toca Claude Code. `LoginCard` explica por qué lo pide hasta la primera
+  vez que hay sesión (preferencia `own_login_done`). Límite: un ingreso de Anthropic Console sin API key lo guarda la CLI en
+  `~/.config/anthropic`, compartido entre carpetas.
+- **Copia de los chats** (`migrate_chats`): `<id>.jsonl` y `<id>/` de la carpeta de la sesión, desde el `CLAUDE_CONFIG_DIR` que
+  traiga el shell o, si no hay (o es la propia, al reiniciarse desde sí misma), `~/.claude`. Cada uno a un temporal y
+  renombrado; conserva las fechas; no sobrescribe, no copia `memory/`, no sigue enlaces y solo lee los originales. La marca
+  `claude/.migrated` se deja solo si todo salió bien; si falla, la app abre igual, el chat lo dice, no olvida el último chat y
+  lo reintenta en el siguiente arranque. Un proceso copia a la vez (`flock` en `claude/.migrating`, que el sistema suelta si
+  muere): otro espera como mucho 5 s y lo deja para la próxima, sin borrar ni marcar. El temporal toma su nombre con un
+  enlace duro (una carpeta, con `rename`), que no pisa nada que haya aparecido entretanto.
+  Borrar la marca hace que vuelva a copiar lo que falte. Se hace una vez, antes de la ventana: con 200 MB de chats falsos en un
+  Mac M5 (APFS), la copia tarda 80 ms (el arranque hasta crear la ventana pasa de 70 a 150 ms esa única vez; después, 0,1 ms).
+  En Linux no se midió.
 
 ## Datos
 
@@ -1027,7 +1084,7 @@ que Claude Code puede verlos; el inicio de sesión es el mismo; y los conectores
 |---|---|
 | Código | repo (`~/.local/share/claude-panel`) |
 | Directorio de la sesión y su `CLAUDE.md` | `~/.local/state/claude-panel/session/` |
-| Historial (lo guarda Claude Code; [todavía compartido](#estrela-separada-de-claude-code)) | `~/.claude/projects/-home-<usuario>--local-state-claude-panel-session/` (macOS: `-Users-<usuario>-…`) |
+| Historial, ajustes e inicio de sesión del motor `claude` (`CLAUDE_CONFIG_DIR`, [carpeta propia](#carpeta-propia-chats-e-inicio-de-sesión)) | `~/.local/state/claude-panel/claude/`; los chats, en `projects/-home-<usuario>--local-state-claude-panel-session/` (macOS: `-Users-<usuario>-…`) |
 | `CODEX_HOME` de GPT (`config.toml` e hilos de Codex) | `~/.local/state/claude-panel/codex/` (`config.CODEX_HOME`; nunca `~/.codex`) |
 | Preferencias | `~/.config/claude-panel/prefs.json` (`skills_disabled`, `memory_enabled`, `provider`, `provider_model:<id>`…; nunca una key) |
 | Keys de los proveedores | el llavero del sistema (servicio `claude-panel`, una entrada por proveedor); nunca un archivo |
@@ -1038,7 +1095,6 @@ que Claude Code puede verlos; el inicio de sesión es el mismo; y los conectores
 | Sesión del repaso de memoria (sin historial) | `~/.cache/claude-panel/memory-review/` |
 | SVG para QSS | `~/.cache/claude-panel/` |
 | Última lista de modelos de cada proveedor (sin keys) | `~/.cache/claude-panel/models.json` ([Lista de modelos al día](#lista-de-modelos-al-día)) |
-| Uso 5 h / semana (opcional) | `~/.cache/claude-uso.json`, lo escribe la statusline |
 | Log (`config.LOG_FILE`) | `$XDG_RUNTIME_DIR/claude-panel.log` (macOS: `~/Library/Logs/claude-panel.log`) |
 
 ## Ventana

@@ -32,7 +32,7 @@ from test_memory_window import make_window  # noqa: F401 - the fixture
 
 PROVIDERS = [(providers.GPT, OWNER), (providers.GPT_API, None)]
 IDS = ["gpt", "gpt-api"]
-NEEDED = "Para aprender de tus chats hace falta Codex 0.179.0 o más nuevo."
+NEEDED = "Para aprender de tus chats, actualiza Codex (el programa que usa GPT) a la versión 0.179.0 o más nueva."
 DOUBLE = [{"key": "programas", "category": "programas", "text": "Usa Figma"}]  # in the profile only if seen twice
 
 
