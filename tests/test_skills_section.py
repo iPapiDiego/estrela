@@ -2,7 +2,7 @@
 
 import pytest
 import shiboken6
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 from claude_panel import config
@@ -250,11 +250,17 @@ def test_the_bridge_is_told_what_is_turned_off_and_relinks(make_window, tmp_path
 def test_the_bridge_starts_with_the_list_of_the_prefs(make_window, monkeypatch):
     from claude_panel.core import bridge as bridge_mod
 
-    class FakeBridge:
+    class FakeBridge(QObject):
+        models_changed = Signal(str, object)
+
         def __init__(self, *args, **kwargs):
+            super().__init__()
             self.skills_disabled = []
             self.auto_read_only = True
             self.companion = False
+
+        def update_provider(self, provider):
+            pass
 
     monkeypatch.setattr(bridge_mod, "ClaudeBridge", FakeBridge)
     monkeypatch.setattr(window.MainWindow, "_connect_bridge", lambda self: None)

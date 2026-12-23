@@ -312,6 +312,7 @@ def test_second_launch_exits_without_a_window(monkeypatch):
 # ------------------------------------------------------------ the window
 class FakeBridge(QObject):
     memory_learned = Signal(str)
+    models_changed = Signal(str, object)
 
     def __init__(self):
         super().__init__()

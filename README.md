@@ -55,6 +55,9 @@ comunes y las de su sistema). En macOS pide root con la ventana de contraseña d
 habilidades para los ajustes de macOS, Homebrew, diagnóstico y organizar documentos.
 Usa los MCP que agregues con `claude mcp add --scope user` y, con Claude por suscripción, también tus conectores de claude.ai.
 
+Las skills que trae Claude Code de fábrica y su memoria automática no se usan en Estrela. Los chats todavía se guardan
+donde los de Claude Code (`~/.claude`).
+
 Además de las de serie puedes tener **skills propias** (hasta 15): en *Ajustes > Skills* agregas una carpeta con un
 `SKILL.md`, la apagas o la borras, y también puedes pedirle a Estrela que la cree (siempre te pregunta antes, también en
 Bypass). Los cambios llegan al siguiente chat.

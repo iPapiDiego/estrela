@@ -48,12 +48,16 @@ os.environ["PATH"] = f"{_FAKE_CLI.parent}{os.pathsep}{os.environ.get('PATH', '')
 SubprocessCLITransport._find_cli = lambda _self: str(_FAKE_CLI)
 
 _getaddrinfo = socket.getaddrinfo
+# where the lists of models are asked for: a real bridge with a key would go there
+_MODEL_LIST_HOSTS = ("api.deepseek.com", "api.moonshot.ai", "api.minimax.io")
 
 
 def _no_anthropic(host, *args, **kwargs):
     name = host.decode() if isinstance(host, bytes) else str(host)
     if name.rstrip(".").endswith(("anthropic.com", "claude.ai", "claude.com")):
         raise OSError(f"una prueba no habla con Anthropic: {name}")
+    if name.rstrip(".") in _MODEL_LIST_HOSTS:
+        raise OSError(f"una prueba no habla con los proveedores: {name}")
     return _getaddrinfo(host, *args, **kwargs)
 
 
@@ -83,6 +87,8 @@ def _own_user_folders(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MEMORY_DIR", tmp_path / "user-memory")
     monkeypatch.setattr(config, "USER_SKILLS_DIR", tmp_path / "user-skills")
     monkeypatch.setattr(config, "CHAT_PROVIDERS_FILE", tmp_path / "chat-providers.json")
+    # the cache of the lists of models lives in the sandbox, shared by the tests of a process: each starts without it
+    (SANDBOX / "cache" / "claude-panel" / "models.json").unlink(missing_ok=True)
     from claude_panel.core import last_session
 
     # `saved_at()` reads the date of this file: with the real one a test passed on a machine that had used the app

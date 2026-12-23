@@ -294,7 +294,8 @@ def test_the_review_of_claude_by_subscription_needs_no_key(setup):
     setup["answer"] = json.dumps(OPS)
     assert run(memory_review.review("s1", setup["store"])) == ["Es diseñador"]
     settings = json.loads(setup["calls"][0][1].settings)
-    assert "apiKeyHelper" not in settings and settings["env"] == providers.provider_env(providers.CLAUDE)
+    assert "apiKeyHelper" not in settings
+    assert settings["env"] == {**providers.provider_env(providers.CLAUDE), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 
 # ------------------------------------------------------------ what the user did not write is not read

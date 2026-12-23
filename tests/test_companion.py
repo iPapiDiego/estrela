@@ -42,6 +42,7 @@ class FakeBridge(QObject):
     context_attached = Signal(str)
     capture_privacy = Signal(bool, object)
     memory_learned = Signal(str)
+    models_changed = Signal(str, object)
 
     def __init__(self, *args, **kwargs):
         super().__init__()
@@ -68,6 +69,9 @@ class FakeBridge(QObject):
 
     def set_provider(self, provider, model, effort):
         self.usage_generation += 1
+
+    def update_provider(self, provider):
+        pass
 
     def panel_hidden(self, hidden):
         self.hidden_answers.append(hidden)

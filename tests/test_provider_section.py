@@ -793,7 +793,7 @@ def settle_keys(win, state):
 def test_the_window_starts_with_the_claude_subscription(make_window, keys):  # noqa: F811
     win = make_window()
     assert win._provider is providers.CLAUDE and win.settings._account_section.isVisibleTo(win.settings)
-    assert shown(win.composer.model) == ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2"]
+    assert shown(win.composer.model) == ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2"]
     assert win._ensure_bridge().born_with == {"provider": "claude"}  # no key anywhere near the bridge
     assert win.header._title.text() == "Estrela"
 
@@ -893,7 +893,7 @@ def test_switching_back_to_claude_shows_its_models_and_account(make_window, keys
     keys.put("deepseek", KEY)
     win._ensure_bridge()
     win._switch_provider("claude")
-    assert shown(win.composer.model)[0] == "Opus 5.5" and win.composer.model.currentData() == "sonnet"  # the old key
+    assert shown(win.composer.model)[0] == "Opus 5.6" and win.composer.model.currentData() == "sonnet"  # the old key
     assert win.settings._account_section.isVisibleTo(win.settings)
     assert win.bridge.switches == [("claude", "sonnet", "medium")]
     assert [a for a in win.composer._mode_actions.actions() if a.data() == "auto"][0].isVisible()

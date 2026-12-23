@@ -415,7 +415,7 @@ class ClaudeBridge(QObject):
             setting_sources=["project"],
             add_dirs=[str(d) for d in extra_dirs(HOME)],
             env=self._env(),
-            settings=providers.helper_settings(self.provider, self.model, PLATFORM),  # helper and env, inline
+            settings=providers.cli_settings(self.provider, self.model, PLATFORM),  # isolation, helper and env, inline
             system_prompt={"type": "preset", "preset": "claude_code", "append": append},
             include_partial_messages=True,
             max_buffer_size=MAX_MESSAGE_BYTES,

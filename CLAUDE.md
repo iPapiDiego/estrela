@@ -230,6 +230,13 @@ queda lo que no se puede romper.
   `osascript … with administrator privileges` en macOS. Nunca `sudo`, nunca guardar ni pedir
   contraseñas en la app. Lo que deja instalado como root (el servicio `claude-panel-ydotoold` del botón «Activar»
   en Linux) el desinstalador no lo quita: explica el comando con `pkexec`.
+- **Estrela separada de Claude Code** (Diego, 2026-12-23): los chats, la memoria y las skills de Estrela **no se comparten
+  con Claude Code en ninguna dirección**. Toda CLI del motor `claude` (el chat y el repaso) se arranca con
+  `providers.cli_settings` como `settings`, nunca con `helper_settings` a secas: sin las skills de fábrica y sin la memoria
+  automática, con `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` en el `env` en línea (el `0` del shell o del `settings.json` de la
+  sesión gana al ajuste). `setting_sources` sigue sin `user`. `tests/test_isolation.py` lo protege.
+  **Falta:** los chats siguen en `~/.claude/projects`, y el login y los conectores son los de Claude Code (parte 2, con
+  carpeta de configuración propia).
 - **Skills del asistente:** en `templates/skills/{common,linux,macos}/<nombre>/SKILL.md`. La sesión
   enlaza una por una las comunes y las de `config.PLATFORM` (`core/workspace.py:link_skills`), así que
   `git pull` las actualiza. Con el mismo nombre, gana la de la plataforma.

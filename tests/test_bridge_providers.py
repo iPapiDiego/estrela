@@ -75,7 +75,10 @@ def test_claude_by_subscription_has_no_key_helper(make):
     options = FakeClient.made[-1].options
     settings = json.loads(options.settings)
     assert "apiKeyHelper" not in settings  # it keeps the Claude login
-    assert settings["env"] == options.env  # but the environment is repeated inline
+    assert settings["env"] == {
+        **options.env,
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    }  # but the environment is repeated inline
 
 
 def test_deepseek_starts_with_its_environment_in_the_options_only(make):
@@ -96,7 +99,7 @@ def test_the_key_is_in_neither_the_environment_nor_the_options_it_comes_from_the
     assert KEY not in json.dumps(options.env) and KEY not in repr(options)
     settings = json.loads(options.settings)
     assert settings["apiKeyHelper"] == providers.helper_command(providers.get(provider_id))
-    assert settings["env"] == options.env
+    assert settings["env"] == {**options.env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
     assert KEY not in os.environ.values()
 
 
@@ -435,7 +438,10 @@ def test_the_review_uses_the_cheapest_model_at_low_effort_with_the_provider_envi
     assert options.model == provider.small_model and options.effort == "low"
     assert options.env["ANTHROPIC_AUTH_TOKEN"] == "" and options.env["ANTHROPIC_BASE_URL"] == provider.base_url
     settings = json.loads(options.settings)
-    assert settings["apiKeyHelper"] == providers.helper_command(provider) and settings["env"] == options.env
+    assert settings["apiKeyHelper"] == providers.helper_command(provider) and settings["env"] == {
+        **options.env,
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    }
     assert options.tools == [] and options.max_turns == 1 and options.extra_args == {"no-session-persistence": None}
 
 
@@ -450,7 +456,7 @@ def test_the_review_with_claude_stays_with_haiku(provider_id, tmp_path, monkeypa
     assert options.env["ANTHROPIC_API_KEY"] == ""
     settings = json.loads(options.settings)
     assert ("apiKeyHelper" in settings) == provider.uses_key
-    assert settings["env"] == options.env
+    assert settings["env"] == {**options.env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
 
 def test_no_key_ends_up_in_a_file_of_the_app(make, tmp_path, monkeypatch):

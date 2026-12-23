@@ -173,7 +173,7 @@ compositor, modelo por defecto y modelo pequeño (el del repaso de memoria), ven
 flowchart LR
     win[ui/window.py] -->|provider| bridge[core/bridge.py]
     bridge -->|"provider_env → options.env (sin key)"| cli[claude CLI]
-    bridge -->|"helper_settings → options.settings"| cli
+    bridge -->|"cli_settings → options.settings"| cli
     cli -->|"apiKeyHelper"| helper[keyhelper.py]
     helper -->|get_key| sec[(llavero del sistema)]
     cli -->|"ANTHROPIC_BASE_URL + key en la cabecera"| api[(API del proveedor)]
@@ -212,7 +212,8 @@ flowchart LR
   inyecte la cabecera, fuera de esta fase.
 - **En `options.env` y en el `env` del `settings` inline.** El SDK arma el entorno de la CLI como `{**os.environ, **options.env}`:
   `options.env` gana al shell; el `env` del `settings` inline gana al `env` de un `.claude/settings.json` de la sesión (que Claude
-  puede escribir) y por eso `provider_env` se repite ahí. Nada va a `os.environ`. Y la CLI instalada trata una variable **vacía** como
+  puede escribir) y por eso `provider_env` se repite ahí. Lo que la app pasa de verdad es `cli_settings`: ese
+  `helper_settings` más lo que deja fuera a Claude Code (ver [Estrela separada de Claude Code](#estrela-separada-de-claude-code)). Nada va a `os.environ`. Y la CLI instalada trata una variable **vacía** como
   ausente (comprobado con `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL` y `CLAUDE_CODE_USE_BEDROCK`; la
   prueba lenta `test_the_installed_cli_reads_empty_credentials_as_none` lo repite). Por eso `provider_env` devuelve **todas**
@@ -954,13 +955,42 @@ nombrar el modelo, que puede cambiar a mitad del chat.
 - MCP: la sesión ve los conectores de la cuenta de claude.ai y los añadidos con
   `claude mcp add --scope user`. Ajustes los lista con `get_mcp_status()`.
 
+## Estrela separada de Claude Code
+
+Regla (Diego, 2026-12-23): los chats, la memoria y las skills de Estrela no se comparten con Claude Code, en ninguna
+dirección. Con GPT ya va aparte (`CODEX_HOME` propio). Con el motor `claude`, `core/providers.py:cli_settings` es el
+`settings` en línea (`--settings`) de todas las CLI que arranca la app, la del chat y la del repaso de memoria, con todos
+los proveedores:
+
+| Ajuste | Qué deja fuera |
+|---|---|
+| `disableBundledSkills: true` | Las skills y workflows de fábrica de Claude Code (`code-review`, `loop`, `dataviz`, `claude-api`…). Las de `.claude/skills` de la sesión (las de Estrela y las del usuario) siguen. Existe desde la CLI 2.1.169; una anterior lo ignora. |
+| `skillOverrides: {"plugin-authoring": "off"}` | La skill de fábrica que el ajuste anterior deja a la vista del modelo (comprobado con la CLI 2.1.357). |
+| `autoMemoryEnabled: false` | La memoria automática de Claude Code (`~/.claude/projects/…/memory`): ni la lee ni la escribe. La memoria de Estrela (`core/memory.py`) no cambia. |
+| `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"` | Lo mismo, contra la variable a `0`. |
+
+- Los ajustes en línea ganan a `.claude/settings.json` de la sesión y al shell del usuario; solo los de una organización
+  (`managed-settings`) van por encima.
+- **La memoria necesita las dos cosas:** `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0`, exportada en el shell o puesta en el `env` del
+  `settings.json` de la sesión, gana a `autoMemoryEnabled: false` (comprobado con la CLI 2.1.357). Solo el `env` en línea
+  gana a las dos. Va ahí y no en `options.env`. El `Bash` de la sesión hereda la variable: un `claude` que se arranque
+  desde él tampoco usa la memoria automática.
+- Los comandos propios de la CLI (`/init`, `/doctor`…) se pueden seguir escribiendo, pero el modelo no los ve como skills.
+- Comprobación real sin mandar nada a un modelo (`tests/test_isolation.py`, con `CLAUDE_PANEL_REAL_CLI=1`): con
+  `CLAUDE_CONFIG_DIR` temporal, `get_server_info` no lista las de fábrica y `get_context_usage` enseña solo skills de la
+  sesión y ninguna memoria `AutoMem`, aunque el `settings.json` de la sesión intente volver a encenderlo todo.
+
+**Falta** (parte 2, con una carpeta de configuración propia): los **chats** de Estrela siguen en `~/.claude/projects`, así
+que Claude Code puede verlos; el inicio de sesión es el mismo; y los conectores de la cuenta y los de
+`claude mcp add --scope user` siguen llegando a Estrela.
+
 ## Datos
 
 | Qué | Dónde |
 |---|---|
 | Código | repo (`~/.local/share/claude-panel`) |
 | Directorio de la sesión y su `CLAUDE.md` | `~/.local/state/claude-panel/session/` |
-| Historial (lo guarda Claude Code) | `~/.claude/projects/-home-<usuario>--local-state-claude-panel-session/` (macOS: `-Users-<usuario>-…`) |
+| Historial (lo guarda Claude Code; [todavía compartido](#estrela-separada-de-claude-code)) | `~/.claude/projects/-home-<usuario>--local-state-claude-panel-session/` (macOS: `-Users-<usuario>-…`) |
 | `CODEX_HOME` de GPT (`config.toml` e hilos de Codex) | `~/.local/state/claude-panel/codex/` (`config.CODEX_HOME`; nunca `~/.codex`) |
 | Preferencias | `~/.config/claude-panel/prefs.json` (`skills_disabled`, `memory_enabled`, `provider`, `provider_model:<id>`…; nunca una key) |
 | Keys de los proveedores | el llavero del sistema (servicio `claude-panel`, una entrada por proveedor); nunca un archivo |

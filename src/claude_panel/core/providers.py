@@ -449,6 +449,23 @@ def helper_settings(provider: Provider, model: str | None = None, platform: str 
     return json.dumps(settings)
 
 
+def cli_settings(provider: Provider, model: str | None = None, platform: str | None = None) -> str:
+    """The `settings` of every CLI Estrela starts: `helper_settings` plus what keeps Claude Code out of it.
+
+    No skill nor workflow that comes with Claude Code (the ones of Estrela are in the session and still load) and no
+    automatic memory of Claude Code (Estrela has its own, core/memory.py). Inline settings win over a
+    `.claude/settings.json` of the session.
+    """
+    settings = json.loads(helper_settings(provider, model, platform))
+    settings["disableBundledSkills"] = True
+    settings["skillOverrides"] = {"plugin-authoring": "off"}  # it comes built in and the setting above leaves it
+    settings["autoMemoryEnabled"] = False
+    # the setting is not enough: CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the shell or in the session's settings.json
+    # beats it, and only this inline `env` beats those two
+    settings["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    return json.dumps(settings)
+
+
 _KEY_LIKE = re.compile(r"(?i)\b(?:sk|key|tok)-[\w.-]{8,}|(?:bearer|x-api-key:?)\s+\S{8,}")
 
 
