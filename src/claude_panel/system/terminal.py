@@ -10,8 +10,6 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
-from claude_panel import config
-from claude_panel.core.claude_home import CONFIG_VAR, STORAGE_VAR, TOKEN_VAR
 from claude_panel.system import desktop
 
 # name -> (title shown to the user, arguments before the command). Each one waits until the command ends (but see
@@ -52,6 +50,10 @@ def title(name: str) -> str:
 
 
 def _own_folder() -> list[str]:
+    # imported here: config imports this module while it loads (and claude_home imports config): a cycle at the top
+    from claude_panel import config
+    from claude_panel.core.claude_home import CONFIG_VAR, STORAGE_VAR, TOKEN_VAR
+
     return ["env", "-u", STORAGE_VAR, "-u", TOKEN_VAR, f"{CONFIG_VAR}={config.CLAUDE_HOME}"]
 
 

@@ -1,5 +1,8 @@
 """Signing in on Linux (system/terminal.py): the terminal of the desktop, or else what to type."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -195,3 +198,42 @@ def test_the_macos_login_texts_do_not_change_with_the_terminals_there(terminals)
     before = config.login_help("macos"), config.login_waiting("macos")
     terminals(desktop="Hyprland")
     assert (config.login_help("macos"), config.login_waiting("macos")) == before
+
+
+# ------------------------------------------------------------ no circular import on Linux, whatever comes first
+# The standard library and the packages of others come in before the platform is faked (on macOS they would look for
+# Linux pieces); every module of Estrela is then imported first, with none of the others loaded.
+IMPORT_EACH_FIRST = """
+import asyncio, ctypes, importlib, json, os, pathlib, platform, shutil, signal, socket, subprocess, sys
+import tempfile, threading, traceback, urllib.request, uuid
+import PySide6.QtCore, PySide6.QtDBus, PySide6.QtGui, PySide6.QtNetwork, PySide6.QtWidgets
+import claude_agent_sdk
+
+sys.platform = "linux"
+failed = {}
+for name in sys.argv[1:]:
+    for loaded in [m for m in sys.modules if m.split(".")[0] == "claude_panel"]:
+        del sys.modules[loaded]
+    try:
+        importlib.import_module(name)
+    except Exception:
+        failed[name] = traceback.format_exc().strip().splitlines()[-1]
+assert importlib.import_module("claude_panel.config").PLATFORM == "linux"
+print(json.dumps(failed))
+"""
+
+
+def test_every_module_of_the_logic_can_be_imported_first_on_linux(tmp_path):
+    source = Path(__file__).parents[1] / "src"
+    names = ["claude_panel.config"]
+    for package in ("core", "system"):
+        for path in sorted((source / "claude_panel" / package).rglob("*.py")):
+            parts = path.relative_to(source).with_suffix("").parts
+            names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    folders = ("HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR")
+    env = os.environ | {name: str(tmp_path / name.lower()) for name in folders} | {"QT_QPA_PLATFORM": "offscreen"}
+    for name in folders:
+        (tmp_path / name.lower()).mkdir()
+    done = subprocess.run([sys.executable, "-c", IMPORT_EACH_FIRST, *names], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "{}"
